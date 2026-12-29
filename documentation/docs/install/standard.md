@@ -87,7 +87,7 @@ Back up first. See [Updating](../configuration/updating.md) for the other ways t
 
 ## Image
 
-Prebuilt image: `ghcr.io/seanmorley15/adventurelog:latest`
+Prebuilt image: `ghcr.io/samekmichal/adventurelog:latest`
 
 To build locally from source:
 

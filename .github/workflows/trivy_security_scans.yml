@@ -4,14 +4,7 @@ permissions:
   contents: read
 
 on:
-  push:
-    branches:
-      - main
-      - development
-  pull_request:
-    branches:
-      - main
-      - development
+  workflow_call:
   schedule:
     - cron: "0 8 * * 1"
 

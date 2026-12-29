@@ -4,7 +4,7 @@ services:
     #   context: .
     #   dockerfile: docker/Dockerfile
     #   target: aio
-    image: ghcr.io/seanmorley15/adventurelog:latest
+    image: ghcr.io/samekmichal/adventurelog:latest
     container_name: adventurelog
     restart: unless-stopped
     stop_grace_period: 70s

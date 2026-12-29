@@ -1,0 +1,95 @@
+name: CI and GHCR publish
+
+on:
+  pull_request:
+    branches:
+      - production
+  push:
+    branches:
+      - production
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adventurelog-production-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    uses: ./.github/workflows/backend-test.yml
+
+  frontend:
+    name: Frontend tests
+    uses: ./.github/workflows/frontend-test.yml
+
+  frontend-e2e:
+    name: Frontend E2E tests
+    uses: ./.github/workflows/frontend-e2e.yml
+
+  compose:
+    name: Docker Compose smoke test
+    uses: ./.github/workflows/compose-smoke-test.yml
+
+  installer:
+    name: Installer smoke test
+    uses: ./.github/workflows/installer-smoke-test.yml
+
+  security:
+    name: Security scans
+    uses: ./.github/workflows/trivy_security_scans.yml
+
+  publish:
+    name: Publish all-in-one image
+    needs:
+      - backend
+      - frontend
+      - frontend-e2e
+      - compose
+      - installer
+      - security
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/production' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        id: image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: aio
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ghcr.io/samekmichal/adventurelog:sha-${{ github.sha }}
+            ghcr.io/samekmichal/adventurelog:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/samekmichal/AdventureLog
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Print image digest
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          echo "Image digest: ${IMAGE_DIGEST}"
+          echo "Published ghcr.io/samekmichal/adventurelog@${IMAGE_DIGEST}" >> "$GITHUB_STEP_SUMMARY"

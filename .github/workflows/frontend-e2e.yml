@@ -4,25 +4,7 @@ permissions:
   contents: read
 
 on:
-  pull_request:
-    paths:
-      - "frontend/**"
-      - "backend/**"
-      - "docker/**"
-      - "docker-compose.yml"
-      - "scripts/e2e-stack.sh"
-      - ".github/workflows/frontend-e2e.yml"
-  push:
-    branches:
-      - main
-      - development
-    paths:
-      - "frontend/**"
-      - "backend/**"
-      - "docker/**"
-      - "docker-compose.yml"
-      - "scripts/e2e-stack.sh"
-      - ".github/workflows/frontend-e2e.yml"
+  workflow_call:
 
 env:
   E2E_IMAGE: adventurelog-e2e
@@ -135,7 +117,7 @@ jobs:
   report:
     name: Merge reports
     if: always() && needs.build.result == 'success'
-    needs: e2e
+    needs: [build, e2e]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

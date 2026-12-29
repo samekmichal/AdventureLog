@@ -4,16 +4,7 @@ permissions:
   contents: read
 
 on:
-  pull_request:
-    paths:
-      - "frontend/**"
-      - "backend/server/openapi/schema.yaml"
-      - ".github/workflows/frontend-test.yml"
-  push:
-    paths:
-      - "frontend/**"
-      - "backend/server/openapi/schema.yaml"
-      - ".github/workflows/frontend-test.yml"
+  workflow_call:
 
 jobs:
   quality:
