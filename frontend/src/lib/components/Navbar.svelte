@@ -297,7 +297,7 @@
 									></span>
 								{/if}
 							</span>
-							<span class="hidden xl:inline">{$t(item.label)}</span>
+							<span class="hidden 2xl:inline">{$t(item.label)}</span>
 						</a>
 					</li>
 				{/each}
