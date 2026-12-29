@@ -97,6 +97,12 @@ function key(accountKey: string, localId: string): string {
 	return `${accountKey}:${localId}`;
 }
 
+function jsonSnapshot<T>(value: T): T {
+	const serialized = JSON.stringify(value);
+	if (serialized === undefined) throw new TypeError('Offline records must be JSON serializable.');
+	return JSON.parse(serialized) as T;
+}
+
 export async function savePendingCollection(
 	accountKey: string,
 	operationId: string,
@@ -106,13 +112,14 @@ export async function savePendingCollection(
 ): Promise<void> {
 	if (!browser) return;
 	const localId = String(collection.id);
+	const snapshot = jsonSnapshot(collection);
 	await withStore('readwrite', (store) =>
 		store.put({
 			key: key(accountKey, localId),
 			accountKey,
 			localId,
 			operationId,
-			collection,
+			collection: snapshot,
 			entityType: 'collection',
 			mutation,
 			deleted,
@@ -159,6 +166,7 @@ export async function savePendingOfflineEntity(
 ): Promise<PendingOfflineEntity> {
 	const localId = String(options.localId ?? entity.id ?? operationId);
 	const collectionId = options.collectionId ? String(options.collectionId) : undefined;
+	const snapshot = jsonSnapshot(entity);
 	const record: PendingOfflineEntity = {
 		key: entityKey(accountKey, entityType, collectionId, localId),
 		accountKey,
@@ -167,7 +175,7 @@ export async function savePendingOfflineEntity(
 		collectionId,
 		entityType,
 		mutation: options.mutation ?? 'update',
-		entity,
+		entity: snapshot,
 		deleted: options.deleted ?? false,
 		createdAt: Date.now()
 	};

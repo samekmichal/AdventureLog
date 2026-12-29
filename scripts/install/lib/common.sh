@@ -50,8 +50,8 @@ fi
 APP_NAME="AdventureLog"
 INSTALL_DIR="${INSTALL_DIR:-./adventurelog}"
 INSTALLER_VERSION="${INSTALLER_VERSION:-2.0.0}"
-ADVENTURELOG_REF="${ADVENTURELOG_REF:-main}"
-GITHUB_RAW="https://raw.githubusercontent.com/seanmorley15/AdventureLog/${ADVENTURELOG_REF}"
+ADVENTURELOG_REF="${ADVENTURELOG_REF:-production}"
+GITHUB_RAW="https://raw.githubusercontent.com/samekmichal/AdventureLog/${ADVENTURELOG_REF}"
 DOCS_BASE="https://adventurelog.app/docs/configuration"
 
 # Setup type: standard | advanced

@@ -3,13 +3,13 @@
 # (c) 2023-2026 Sean Morley — https://adventurelog.app — GPL-3.0
 #
 # Usage:
-#   curl -sSL https://get.adventurelog.app | bash
+#   curl -sSL https://raw.githubusercontent.com/samekmichal/AdventureLog/production/install_adventurelog.sh | bash
 #   bash install_adventurelog.sh [--dry-run] [--manage] [--force-install]
 set -euo pipefail
 
 INSTALLER_VERSION="2.0.0"
-ADVENTURELOG_REF="${ADVENTURELOG_REF:-main}"
-GITHUB_RAW="https://raw.githubusercontent.com/seanmorley15/AdventureLog/${ADVENTURELOG_REF}"
+ADVENTURELOG_REF="${ADVENTURELOG_REF:-production}"
+GITHUB_RAW="https://raw.githubusercontent.com/samekmichal/AdventureLog/${ADVENTURELOG_REF}"
 DRY_RUN=false
 FORCE_INSTALL=false
 ADVENTURELOG_MANAGE="${ADVENTURELOG_MANAGE:-}"
@@ -19,7 +19,7 @@ print_help() {
 AdventureLog Installer v${INSTALLER_VERSION}
 
 Usage:
-  curl -sSL https://get.adventurelog.app | bash
+  curl -sSL https://raw.githubusercontent.com/samekmichal/AdventureLog/production/install_adventurelog.sh | bash
   bash install_adventurelog.sh [options]
 
 Options:
@@ -30,7 +30,7 @@ Options:
 
 Environment:
   INSTALL_DIR              Target directory (default: ./adventurelog)
-  ADVENTURELOG_REF         Git branch/tag for remote files (default: main)
+  ADVENTURELOG_REF         Git branch/tag for remote files (default: production)
   ADVENTURELOG_SKIP_GUM=1  Disable gum UI (useful for CI and dry runs)
 
 Docs: https://adventurelog.app/docs/install/quick_start

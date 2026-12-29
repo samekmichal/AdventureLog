@@ -19,8 +19,8 @@ Use Docker Compose directly, or let the guided installer do the same steps for y
 ::: code-group
 
 ```bash [Docker Compose]
-wget https://raw.githubusercontent.com/seanmorley15/AdventureLog/main/docker-compose.yml
-wget https://raw.githubusercontent.com/seanmorley15/AdventureLog/main/.env.example
+wget https://raw.githubusercontent.com/samekmichal/AdventureLog/production/docker-compose.yml
+wget https://raw.githubusercontent.com/samekmichal/AdventureLog/production/.env.example
 cp .env.example .env
 # Edit .env — set POSTGRES_PASSWORD, then:
 docker compose --env-file .env up -d
@@ -28,7 +28,7 @@ docker compose --env-file .env up -d
 
 ```bash [Guided installer]
 # Walks you through the same Standard Deployment setup interactively
-curl -sSL https://get.adventurelog.app | bash
+curl -sSL https://raw.githubusercontent.com/samekmichal/AdventureLog/production/install_adventurelog.sh | bash
 ```
 
 :::
@@ -63,7 +63,7 @@ Only `POSTGRES_PASSWORD` is required in `.env`:
 Everything else (Django `SECRET_KEY`, `CSRF_TRUSTED_ORIGINS`, `PUBLIC_URL`, `FRONTEND_URL`, `ORIGIN`, internal `PUBLIC_SERVER_URL`, etc.) is derived automatically at startup.
 
 ::: tip Image size
-The Standard Deployment image is ~1 GB (PostGIS/GDAL + Python + Node). It must **not** include local dev folders such as `backend/server/media/` or `.venv` — those are excluded via [`.dockerignore`](https://github.com/seanmorley15/AdventureLog/blob/main/.dockerignore). If your built image is ~3 GB, rebuild from a clean checkout without baking in local media.
+The Standard Deployment image is ~1 GB (PostGIS/GDAL + Python + Node). It must **not** include local dev folders such as `backend/server/media/` or `.venv` — those are excluded via [`.dockerignore`](https://github.com/samekmichal/AdventureLog/blob/production/.dockerignore). If your built image is ~3 GB, rebuild from a clean checkout without baking in local media.
 :::
 
 ### Example `.env`
@@ -103,7 +103,7 @@ docker compose --env-file .env build
 
 :::
 
-See [`docker/README.md`](https://github.com/seanmorley15/AdventureLog/blob/main/docker/README.md) for all build targets.
+See [`docker/README.md`](https://github.com/samekmichal/AdventureLog/blob/production/docker/README.md) for all build targets.
 
 ## Next steps
 
