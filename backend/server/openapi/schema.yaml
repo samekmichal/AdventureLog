@@ -583,6 +583,13 @@ paths:
         An activity is on a visit (of a location), on a trip day, or in a collection's Ideas.
       summary: Replace an Activity
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: id
         schema:
@@ -642,6 +649,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
         '413':
           description: The GPX file would exceed the owner's media storage (`media_quota_exceeded`).
     patch:
@@ -650,6 +664,13 @@ paths:
         replaces the track and fills the fields missing from the request.
       summary: Update an Activity
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: id
         schema:
@@ -708,6 +729,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
         '413':
           description: The GPX file would exceed the owner's media storage (`media_quota_exceeded`).
     delete:
@@ -718,6 +746,13 @@ paths:
         An activity is on a visit (of a location), on a trip day, or in a collection's Ideas.
       summary: Delete an Activity
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: id
         schema:
@@ -754,6 +789,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
   /api/activities/{id}/log-visit/:
     post:
       operationId: activities_log_visit
@@ -2814,6 +2856,13 @@ paths:
         a day.
       summary: Rename a day
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: collection_id
         schema:
@@ -2878,6 +2927,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
     delete:
       operationId: collections_days_destroy
       description: |-
@@ -2885,6 +2941,13 @@ paths:
         plan (not 204), like the other day changes.
       summary: Delete a day
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: collection_id
         schema:
@@ -2952,6 +3015,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
   /api/collections/{collection_id}/days/{id}/duplicate/:
     post:
       operationId: collection_days_duplicate
@@ -3396,6 +3466,13 @@ paths:
         times on a lodging or transportation also change its dates.
       summary: Move or change an itinerary item
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: collection_id
         schema:
@@ -3461,12 +3538,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
     delete:
       operationId: collections_itinerary_items_destroy
       description: Removes the placement, not the record. Visits it logged stay unless
         `confirm_delete_visits`.
       summary: Remove an itinerary item
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: collection_id
         schema:
@@ -3516,6 +3607,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
   /api/collections/{collection_id}/itinerary-items/{id}/log-visit/:
     post:
       operationId: itinerary_items_log_visit
@@ -10292,6 +10390,13 @@ paths:
         on a location, a trip day or Ideas.'
       summary: Replace a Trail
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: id
         schema:
@@ -10351,11 +10456,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
     patch:
       operationId: trails_partial_update
       description: The location, day or collection cannot be changed.
       summary: Update a Trail
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: id
         schema:
@@ -10414,12 +10533,26 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
     delete:
       operationId: trails_destroy
       description: 'Trails: a link to a route, or a trail from a Wanderer server,
         on a location, a trip day or Ideas.'
       summary: Delete a Trail
       parameters:
+      - in: header
+        name: If-Match
+        schema:
+          type: string
+        description: The `ETag` of the version this change is based on, or `*`. When
+          the record has changed since, nothing is changed and the answer is `412
+          precondition_failed`. Leave it out to change the record regardless.
       - in: path
         name: id
         schema:
@@ -10456,6 +10589,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: The resource does not exist, or you cannot see it (`not_found`).
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreconditionFailed'
+          description: The record changed since the `If-Match` version (`precondition_failed`).
+            `current` is the record now.
   /api/transportations/:
     get:
       operationId: transportations_list

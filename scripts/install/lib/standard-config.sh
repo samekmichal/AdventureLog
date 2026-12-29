@@ -90,7 +90,7 @@ print_standard_success() {
 	print_next_steps \
 		"Open ${SITE_URL} in your browser" \
 		"Sign in and change the default admin password" \
-		"Re-run the installer anytime for updates: curl -sSL https://get.adventurelog.app | bash" \
+		"Re-run the installer anytime for updates: curl -sSL https://raw.githubusercontent.com/samekmichal/AdventureLog/production/install_adventurelog.sh | bash" \
 		"View logs: docker logs ${LOG_CONTAINER} -f"
 	print_footer
 }

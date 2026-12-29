@@ -4,21 +4,7 @@ permissions:
   contents: read
 
 on:
-  pull_request:
-    paths:
-      - 'install_adventurelog.sh'
-      - 'scripts/install/**'
-      - 'scripts/validate-env.sh'
-      - '.github/workflows/installer-smoke-test.yml'
-  push:
-    branches:
-      - main
-      - development
-    paths:
-      - 'install_adventurelog.sh'
-      - 'scripts/install/**'
-      - 'scripts/validate-env.sh'
-      - '.github/workflows/installer-smoke-test.yml'
+  workflow_call:
 
 jobs:
   installer-dry-run:
@@ -40,7 +26,7 @@ jobs:
       - name: Dry-run Standard Deployment install wizard
         env:
           ADVENTURELOG_SKIP_GUM: "1"
-          ADVENTURELOG_REF: main
+          ADVENTURELOG_REF: ${{ github.sha }}
           INSTALL_DIR: adventurelog-installer-test
         run: |
           rm -rf "$INSTALL_DIR"

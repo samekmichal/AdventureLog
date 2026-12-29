@@ -15,7 +15,7 @@ readonly NC=$'\033[0m'
 
 INSTALLER_VERSION="${INSTALLER_VERSION:-2.0.0}"
 INSTALLER_DOCS="https://adventurelog.app/docs/install/quick_start"
-INSTALLER_REPO="https://github.com/seanmorley15/AdventureLog"
+INSTALLER_REPO="https://github.com/samekmichal/AdventureLog"
 
 log_info() { echo -e "  ${BLUE}●${NC}  $1"; }
 log_success() { echo -e "  ${GREEN}✔${NC}  $1"; }

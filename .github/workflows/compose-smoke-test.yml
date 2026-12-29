@@ -4,25 +4,7 @@ permissions:
   contents: read
 
 on:
-  pull_request:
-    paths:
-      - 'backend/**'
-      - 'docker/aio/**'
-      - 'frontend/**'
-      - 'docker/**'
-      - 'docker-compose.yml'
-      - '.github/workflows/compose-smoke-test.yml'
-  push:
-    branches:
-      - main
-      - development
-    paths:
-      - 'backend/**'
-      - 'docker/aio/**'
-      - 'frontend/**'
-      - 'docker/**'
-      - 'docker-compose.yml'
-      - '.github/workflows/compose-smoke-test.yml'
+  workflow_call:
 
 jobs:
   aio-smoke:

@@ -102,6 +102,17 @@ describe('plan ETag tracking', () => {
 		expect(planEtagForCollection(id)).toBe('"1003000"');
 	});
 
+	it('captures a membership response ETag for the owning collection plan', () => {
+		const id = 'plan-etag-membership-action';
+		const response = new Response(null, {
+			headers: { 'X-AdventureLog-Plan-ETag': '"1005000"' }
+		});
+		expect(capturePlanEtag(`/api/locations/location-id/collections/${id}/`, response)).toBe(
+			'"1005000"'
+		);
+		expect(planEtagForCollection(id)).toBe('"1005000"');
+	});
+
 	it('does not replace a replayed revision with an older cached collection timestamp', () => {
 		const id = 'plan-etag-replay';
 		rememberPlanEtag(id, '"1004000"');

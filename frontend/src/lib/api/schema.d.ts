@@ -8580,7 +8580,10 @@ export interface operations {
     activities_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description A UUID string identifying this Activity. */
                 id: string;
@@ -8639,6 +8642,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
+                };
+            };
             /** @description The GPX file would exceed the owner's media storage (`media_quota_exceeded`). */
             413: {
                 headers: {
@@ -8651,7 +8663,10 @@ export interface operations {
     activities_destroy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description A UUID string identifying this Activity. */
                 id: string;
@@ -8694,12 +8709,24 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
+                };
+            };
         };
     };
     activities_partial_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description A UUID string identifying this Activity. */
                 id: string;
@@ -8756,6 +8783,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
                 };
             };
             /** @description The GPX file would exceed the owner's media storage (`media_quota_exceeded`). */
@@ -10819,7 +10855,10 @@ export interface operations {
                 destination?: "day" | "ideas";
                 target_day?: string;
             };
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description The collection id. */
                 collection_id: string;
@@ -10872,12 +10911,24 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
+                };
+            };
         };
     };
     collections_days_partial_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description The collection id. */
                 collection_id: string;
@@ -10936,6 +10987,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
                 };
             };
         };
@@ -11366,7 +11426,10 @@ export interface operations {
                 /** @description Also delete the visit this item logged. */
                 confirm_delete_visits?: boolean;
             };
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description The collection id. */
                 collection_id: string;
@@ -11411,12 +11474,24 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
+                };
+            };
         };
     };
     collections_itinerary_items_partial_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description The collection id. */
                 collection_id: string;
@@ -11475,6 +11550,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
                 };
             };
         };
@@ -18343,7 +18427,10 @@ export interface operations {
     trails_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description A UUID string identifying this Trail. */
                 id: string;
@@ -18402,12 +18489,24 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
+                };
+            };
         };
     };
     trails_destroy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description A UUID string identifying this Trail. */
                 id: string;
@@ -18450,12 +18549,24 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
+                };
+            };
         };
     };
     trails_partial_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The `ETag` of the version this change is based on, or `*`. When the record has changed since, nothing is changed and the answer is `412 precondition_failed`. Leave it out to change the record regardless. */
+                "If-Match"?: string;
+            };
             path: {
                 /** @description A UUID string identifying this Trail. */
                 id: string;
@@ -18512,6 +18623,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The record changed since the `If-Match` version (`precondition_failed`). `current` is the record now. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconditionFailed"];
                 };
             };
         };

@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import JsonResponse
 from django.test import RequestFactory, SimpleTestCase
 
-from core.middleware import OfflineOperationMiddleware
+from main.middleware import OfflineOperationMiddleware
 
 
 class OfflineOperationMiddlewareTests(SimpleTestCase):

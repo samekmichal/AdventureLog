@@ -36,6 +36,7 @@
 	import LinkItemsModal from '#lib/components/collections/LinkItemsModal.svelte';
 	import type { LinkScope } from '#lib/components/collections/LinkItemsModal.svelte';
 	import {
+		capturePlanEtag,
 		placementType,
 		planEtagForCollection,
 		rememberPlanEtag,
@@ -762,20 +763,19 @@
 		}
 		const location = (await loaded.json()) as Location;
 		const collections = [...(location.collections || []), collection.id];
-		const linked = await offlineJsonRequest(
-			`/api/locations/${locationId}/collections/${collection.id}/`,
-			'POST',
-			undefined,
-			{
-				accountKey: data.user?.uuid,
-				collectionId: collection.id,
-				entityType: 'location',
-				localId: String(locationId),
-				mutation: 'action',
-				clientId: false,
-				pendingData: { ...location, collections }
-			}
-		);
+		const membershipUrl = `/api/locations/${locationId}/collections/${collection.id}/`;
+		const linked = await offlineJsonRequest(membershipUrl, 'POST', undefined, {
+			accountKey: data.user?.uuid,
+			collectionId: collection.id,
+			planWrite: true,
+			ifMatch: planEtagForCollection(String(collection.id), collection.updated_at),
+			entityType: 'location',
+			localId: String(locationId),
+			mutation: 'action',
+			clientId: false,
+			pendingData: { ...location, collections }
+		});
+		capturePlanEtag(membershipUrl, linked.response, collection.id);
 		if (!linked.response.ok) {
 			addToast('error', $t('adventures.collection_link_location_error'));
 			return false;
