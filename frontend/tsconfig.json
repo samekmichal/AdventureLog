@@ -5,5 +5,5 @@
 		"strict": true
 	},
 	"include": ["src", "vite.config.ts", "playwright.config.ts", "e2e"],
-	"exclude": ["src/service-worker"]
+	"exclude": ["src/service-worker.ts"]
 }

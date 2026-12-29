@@ -7,7 +7,7 @@ time, so callers never rewrite the whole list and drop links they can't see.
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
-from adventures.models import CollectionItineraryItem, Location
+from adventures.models import Collection, CollectionItineraryItem, Location
 
 
 def _placements_qs(location, collection):
@@ -28,7 +28,12 @@ def placements_for(location, collection):
 
 def link_location(location, collection):
     """Add the membership. Idempotent."""
-    location.collections.add(collection)
+    with transaction.atomic():
+        collection = Collection.objects.select_for_update().get(pk=collection.pk)
+        already_linked = location.collections.filter(pk=collection.pk).exists()
+        location.collections.add(collection)
+        if not already_linked:
+            collection.save(update_fields=['updated_at'])
 
 
 def unlink_location(location, collection):
@@ -37,8 +42,15 @@ def unlink_location(location, collection):
     collection, together. Returns how many placements were removed.
     """
     with transaction.atomic():
+        # Membership and placements are part of the collection's plan. Lock
+        # and advance its revision before removing either, so an old
+        # collection ETag cannot subsequently delete a newly changed plan.
+        collection = Collection.objects.select_for_update().get(pk=collection.pk)
         placements = _placements_qs(location, collection)
         removed = placements.count()
+        was_linked = location.collections.filter(pk=collection.pk).exists()
         placements.delete()
         location.collections.remove(collection)
+        if removed or was_linked:
+            collection.save(update_fields=['updated_at'])
     return removed

@@ -3762,6 +3762,8 @@ export interface components {
             readonly promoted_visit: string | null;
             /** Format: uuid */
             readonly promoted_location: string | null;
+            /** Format: date-time */
+            readonly updated_at: string;
         };
         /** @description What an activity file contains, without saving anything. */
         ActivityAnalysis: {
@@ -4787,7 +4789,32 @@ export interface components {
          * @enum {string}
          */
         DateFormatEnum: "locale" | "mdy" | "dmy" | "ymd";
+        DayDuplicateItemRequest: {
+            /**
+             * Format: uuid
+             * @description The source placement on the day being duplicated.
+             */
+            source_id: string;
+            /**
+             * Format: uuid
+             * @description The client-generated id for the copied placement.
+             */
+            id: string;
+        };
+        DayDuplicateRequest: {
+            /**
+             * Format: uuid
+             * @description Optional client-generated day id; retries with the same id are idempotent.
+             */
+            id?: string;
+            items?: components["schemas"]["DayDuplicateItemRequest"][];
+        };
         DayInsertRequest: {
+            /**
+             * Format: uuid
+             * @description Optional client-generated day id; retries with the same id are idempotent.
+             */
+            id?: string;
             /** @description Becomes this day. Default: last. */
             position?: number | null;
             name?: string | null;
@@ -5363,6 +5390,11 @@ export interface components {
              * @description Trips keyed by date: the day. Day-based trips accept it instead of `day_index`.
              */
             date?: string | null;
+            /**
+             * Format: uuid
+             * @description Optional client-generated placement id; retries with the same id are idempotent.
+             */
+            id?: string;
             /**
              * @description The kind of record to place. A `visit` places its location.
              *
@@ -7588,6 +7620,8 @@ export interface components {
             readonly wanderer_link: string | null;
             /** @description The GPX track as GeoJSON. */
             readonly geojson: unknown;
+            /** Format: date-time */
+            readonly updated_at: string;
         };
         /** @description A model serializer that shows the owning ``user`` by uuid. */
         TrailRequest: {
@@ -10918,7 +10952,13 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DayDuplicateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["DayDuplicateRequest"];
+                "multipart/form-data": components["schemas"]["DayDuplicateRequest"];
+            };
+        };
         responses: {
             201: {
                 headers: {

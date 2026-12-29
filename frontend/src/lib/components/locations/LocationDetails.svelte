@@ -173,7 +173,8 @@
 				location,
 				locationToEdit,
 				collectionId: collection?.id || null,
-				defaultCurrency
+				defaultCurrency,
+				accountKey: user?.uuid
 			});
 			location = {
 				...location,

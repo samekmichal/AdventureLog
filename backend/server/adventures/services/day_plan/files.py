@@ -15,6 +15,7 @@ import os
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
 from django.db.models import Q
+from django.utils import timezone
 
 from adventures.models import Activity, Collection, CollectionItineraryDay, ContentImage, Trail
 
@@ -169,16 +170,27 @@ def move_blocking_files(day, destination, target_day, collection):
     trail_ids = [trail.pk for trail in trails]
     if destination == 'day':
         if activity_ids:
-            Activity.objects.filter(pk__in=activity_ids).update(day=target_day)
+            Activity.objects.filter(pk__in=activity_ids).update(day=target_day, updated_at=timezone.now())
         if trail_ids:
-            Trail.objects.filter(pk__in=trail_ids).update(day=target_day, span_end_index=None)
+            Trail.objects.filter(pk__in=trail_ids).update(day=target_day, span_end_index=None, updated_at=timezone.now())
         _reparent_images(photos, target_day)
         return
     if activity_ids:
-        Activity.objects.filter(pk__in=activity_ids).update(day=None, collection=collection)
+        Activity.objects.filter(pk__in=activity_ids).update(day=None, collection=collection, updated_at=timezone.now())
     if trail_ids:
-        Trail.objects.filter(pk__in=trail_ids).update(day=None, collection=collection, span_end_index=None)
+        Trail.objects.filter(pk__in=trail_ids).update(
+            day=None, collection=collection, span_end_index=None, updated_at=timezone.now()
+        )
     _reparent_images(photos, collection)
+
+
+def _save_trail_spans(trails, fields):
+    """Bulk updates bypass auto_now, so advance the revision explicitly."""
+    if trails:
+        now = timezone.now()
+        for trail in trails:
+            trail.updated_at = now
+        Trail.objects.bulk_update(trails, [*fields, 'updated_at'])
 
 
 def extend_trail_spans(collection, position):
@@ -186,12 +198,13 @@ def extend_trail_spans(collection, position):
     trails = list(
         Trail.objects.filter(day__collection=collection, span_end_index__isnull=False).select_related('day')
     )
+    changed = []
     for trail in trails:
         start, end = trail.day.index, trail.span_end_index
         if start < position <= end or position <= start:
             trail.span_end_index = end + 1
-    if trails:
-        Trail.objects.bulk_update(trails, ['span_end_index'])
+            changed.append(trail)
+    _save_trail_spans(changed, ['span_end_index'])
 
 
 def shrink_trail_spans(collection, removed, next_day):
@@ -204,6 +217,7 @@ def shrink_trail_spans(collection, removed, next_day):
         Trail.objects.filter(day__collection=collection, span_end_index__isnull=False).select_related('day')
     )
     moved = []
+    changed = []
     for trail in trails:
         start, end = trail.day.index, trail.span_end_index
         if start == removed:
@@ -211,12 +225,14 @@ def shrink_trail_spans(collection, removed, next_day):
             new_start = removed
         else:
             new_start = start if start < removed else start - 1
-        new_end = end - 1 if end >= removed else end
-        trail.span_end_index = new_end if new_end > new_start else None
-    if trails:
-        Trail.objects.bulk_update(trails, ['span_end_index'])
+            new_end = end - 1 if end >= removed else end
+            span_end = new_end if new_end > new_start else None
+            if trail.span_end_index != span_end:
+                trail.span_end_index = span_end
+                changed.append(trail)
+    _save_trail_spans(changed, ['span_end_index'])
     if moved and next_day is not None:
-        Trail.objects.filter(pk__in=[trail.pk for trail in moved]).update(day=next_day)
+        Trail.objects.filter(pk__in=[trail.pk for trail in moved]).update(day=next_day, updated_at=timezone.now())
 
 
 def retarget_trail_spans(spans, by_pk, day_count):
@@ -226,8 +242,7 @@ def retarget_trail_spans(spans, by_pk, day_count):
         trail.span_end_index = min(trail.day.index + length, day_count)
         if trail.span_end_index <= trail.day.index:
             trail.span_end_index = None
-    if spans:
-        Trail.objects.bulk_update([trail for trail, _length in spans], ['day', 'span_end_index'])
+    _save_trail_spans([trail for trail, _length in spans], ['day', 'span_end_index'])
 
 
 def trail_span_lengths(collection):
@@ -301,6 +316,13 @@ def promote_day_activity(activity, placement=None, visit_date=None):
     from .errors import DayPlanError
     from .visits import log_visited
 
+    # Both the activity action and day-wide logging can reach this helper.
+    # Locking here makes a direct call safe too; callers that lock the owning
+    # collection first retain the collection -> activity order.
+    activity = Activity.objects.select_for_update(of=('self',)).select_related(
+        'day', 'day__collection', 'promoted_activity__visit'
+    ).get(pk=activity.pk)
+
     if activity.visit_id:
         raise DayPlanError('This activity is already on a visit.')
     if activity.day_id is None:
@@ -343,7 +365,7 @@ def promote_day_activity(activity, placement=None, visit_date=None):
     for image in activity.images.all():
         _duplicate_image(image, copy, owner)
     activity.promoted_activity = copy
-    activity.save(update_fields=['promoted_activity'])
+    activity.save(update_fields=['promoted_activity', 'updated_at'])
     return visit, copy, True
 
 
@@ -355,7 +377,9 @@ def promote_ready_activities(day, visit_date=None):
     Returns ``(promoted activities, activities that still need a stop)``.
     """
     activities = list(
-        Activity.objects.filter(day=day, promoted_activity__isnull=True).select_related('day', 'trail')
+        Activity.objects.filter(day=day, promoted_activity__isnull=True)
+        .select_for_update(of=('self',))
+        .select_related('day', 'trail', 'day__collection')
     )
     if not activities:
         return [], []
@@ -399,7 +423,7 @@ def purge_collection_day_files(collection):
     # A logged copy lives on the visit and references the day trail. Drop that
     # link before the trail goes away so the visit activity stays with the place.
     if trails:
-        Activity.objects.filter(trail__in=trails, visit__isnull=False).update(trail=None)
+        Activity.objects.filter(trail__in=trails, visit__isnull=False).update(trail=None, updated_at=timezone.now())
     if activities:
         Activity.objects.filter(pk__in=[activity.pk for activity in activities]).delete()
     if trails:

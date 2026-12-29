@@ -15,11 +15,12 @@
 	interface Props {
 		locationId: string;
 		locationName?: string;
+		accountKey?: string | null;
 		/** Shows the add chip and the picker. */
 		canManage?: boolean;
 	}
 
-	let { locationId, locationName = '', canManage = false }: Props = $props();
+	let { locationId, locationName = '', accountKey = null, canManage = false }: Props = $props();
 
 	let rows: CollectionMembership[] = $state([]);
 	let pickerOpen = $state(false);
@@ -46,13 +47,20 @@
 		) {
 			return;
 		}
-		const removed = await unlinkLocationFromCollection(locationId, row.id);
-		if (removed === null) {
+		const result = await unlinkLocationFromCollection(locationId, row.id, {
+			accountKey,
+			collectionId: row.id,
+			pendingData: { location_id: locationId, collection_id: row.id, linked: false }
+		});
+		if (!result.ok) {
 			addToast('error', $t('adventures.collection_remove_location_error'));
 			return;
 		}
+		rows = rows.map((entry) =>
+			entry.id === row.id ? { ...entry, is_linked: false, placements: [] } : entry
+		);
 		addToast('info', $t('adventures.collection_remove_location_success'));
-		await load();
+		if (!result.queued) await load();
 	}
 </script>
 
@@ -91,7 +99,19 @@
 	<CollectionPicker
 		{locationId}
 		{locationName}
-		onchange={load}
+		{accountKey}
+		onchange={(_ids, changed) => {
+			if (!changed) return;
+			rows = rows.map((entry) =>
+				String(entry.id) === String(changed.collectionId)
+					? {
+							...entry,
+							is_linked: changed.linked,
+							placements: changed.linked ? entry.placements : []
+						}
+					: entry
+			);
+		}}
 		onclose={() => (pickerOpen = false)}
 	/>
 {/if}

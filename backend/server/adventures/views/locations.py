@@ -56,7 +56,7 @@ from core.exceptions import APIError
 from core.geo import point_to_lat_lon
 from core.parsing import as_uuid
 from core.serializers import validated
-from core.sync import ClientIdsMixin, ConditionalWritesMixin
+from core.sync import ClientIdsMixin, ConditionalWritesMixin, etag_for, if_match_allows, set_plan_etag
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +115,41 @@ class LocationViewSet(ConditionalWritesMixin, ClientIdsMixin, PaginatedResponseM
     # Copying reads the original and writes only to the requester's account, so it needs an
     # account and read access to the place (checked in the action), not write access to it.
     COPY_ACTIONS = {'duplicate'}
+
+    def _membership_collection_for_match(self):
+        collection_id = as_uuid(self.kwargs.get('collection_id'))
+        if collection_id is None:
+            return None
+        return Collection.objects.select_for_update(of=('self',)).filter(pk=collection_id).filter(
+            readable_collections_q(self.request)
+        ).first()
+
+    def _before_conditional_lock(self, instance):
+        if getattr(self, 'action', None) == 'collection_membership':
+            self._membership_collection_for_match()
+
+    def _conditional_match_allows_override(self, instance, header):
+        """Membership mutations are versioned by the collection plan, not the location row."""
+        if getattr(self, 'action', None) != 'collection_membership':
+            return if_match_allows(header, etag_for(instance))
+        collection = self._membership_collection_for_match()
+        # Keep the normal 404 for an invalid/inaccessible collection id. The
+        # action will resolve it again before changing anything.
+        return collection is None or if_match_allows(header, etag_for(collection))
+
+    @staticmethod
+    def _require_collection_match(request, collection):
+        header = request.headers.get('If-Match')
+        if header is None:
+            return collection
+        collection.refresh_from_db(fields=['updated_at'])
+        if not if_match_allows(header, etag_for(collection)):
+            raise APIError(
+                'This collection has changed since you last read it.',
+                code='precondition_failed',
+                status=status.HTTP_412_PRECONDITION_FAILED,
+            )
+        return collection
 
     def get_permissions(self):
         if self.action in self.OWN_PLACES_ACTIONS or self.action in self.COPY_ACTIONS:
@@ -493,12 +528,14 @@ class LocationViewSet(ConditionalWritesMixin, ClientIdsMixin, PaginatedResponseM
         parameters=[OpenApiParameter('collection_id', str, OpenApiParameter.PATH, description='The collection id.')],
     )
     @action(detail=True, methods=['post', 'delete'], url_path=r'collections/(?P<collection_id>[^/.]+)')
+    @transaction.atomic
     def collection_membership(self, request, pk=None, collection_id=None):
         location = self.get_object()
-        collection = Collection.objects.filter(pk=collection_id).filter(readable_collections_q(request)).first() \
+        collection = Collection.objects.select_for_update(of=('self',)).filter(pk=collection_id).filter(readable_collections_q(request)).first() \
             if as_uuid(collection_id) else None
         if collection is None:
             raise NotFound('Collection not found.')
+        self._require_collection_match(request, collection)
 
         if request.method == 'POST':
             if not can_edit(request, collection):
@@ -506,12 +543,14 @@ class LocationViewSet(ConditionalWritesMixin, ClientIdsMixin, PaginatedResponseM
             if not self._location_owner_fits(location, collection):
                 raise APIError('The location owner must own or be a member of this collection.', code='invalid')
             link_location(location, collection)
-            return Response({'linked': True})
+            response = Response({'linked': True})
+            return set_plan_etag(response, collection)
 
         if not (can_edit(request, collection) or location.user_id == request.user.id):
             raise PermissionDenied("You don't have permission to remove this location from the collection.")
         removed = unlink_location(location, collection)
-        return Response({'linked': False, 'removed_placements': removed})
+        response = Response({'linked': False, 'removed_placements': removed})
+        return set_plan_etag(response, collection)
 
     # ==================== HELPERS ====================
 

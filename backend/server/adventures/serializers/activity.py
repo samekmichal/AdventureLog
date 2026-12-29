@@ -1,6 +1,7 @@
 """Trails, activities, and visits."""
 
 import logging
+from django.utils import timezone
 from adventures.models import Visit, Trail, Activity
 from rest_framework import serializers
 from drf_spectacular.utils import extend_schema_field
@@ -37,9 +38,9 @@ class TrailSerializer(CustomModelSerializer):
             'id', 'user', 'name', 'location', 'day', 'collection', 'span_end_index', 'day_index',
             'created_at', 'link',
             'wanderer_id', 'wanderer_author_username', 'wanderer_author_domain',
-            'provider', 'wanderer_data', 'wanderer_link', 'geojson',
+            'provider', 'wanderer_data', 'wanderer_link', 'geojson', 'updated_at',
         ]
-        read_only_fields = ['id', 'created_at', 'user', 'provider', 'wanderer_link', 'day_index']
+        read_only_fields = ['id', 'created_at', 'updated_at', 'user', 'provider', 'wanderer_link', 'day_index']
 
     day_index = serializers.SerializerMethodField()
 
@@ -103,6 +104,8 @@ class TrailSerializer(CustomModelSerializer):
             updates['wanderer_author_domain'] = domain
             obj.wanderer_author_domain = domain
         if updates:
+            updates['updated_at'] = timezone.now()
+            obj.updated_at = updates['updated_at']
             Trail.objects.filter(pk=obj.pk).update(**updates)
 
         return username, domain
@@ -298,8 +301,9 @@ class ActivitySerializer(ActivityCoordinateMixin, CustomModelSerializer):
             'max_heart_rate', 'calories',
             'start_lat', 'start_lng', 'end_lat', 'end_lng', 'external_service_id', 'source_attribution',
             'geojson', 'day_index', 'promoted_activity', 'promoted_visit', 'promoted_location',
+            'updated_at',
         ]
-        read_only_fields = ['id', 'user', 'promoted_activity', 'day_index', 'promoted_visit', 'promoted_location']
+        read_only_fields = ['id', 'user', 'updated_at', 'promoted_activity', 'day_index', 'promoted_visit', 'promoted_location']
 
     def validate(self, attrs):
         instance = getattr(self, 'instance', None)

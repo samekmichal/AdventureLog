@@ -151,8 +151,16 @@
 		) {
 			return;
 		}
-		const removed = await unlinkLocationFromCollection(adventure.id, collection.id);
-		if (removed === null) {
+		const result = await unlinkLocationFromCollection(adventure.id, collection.id, {
+			accountKey: user?.uuid ?? (user?.pk != null ? String(user.pk) : null),
+			collectionId: collection.id,
+			pendingData: {
+				location_id: adventure.id,
+				collection_id: collection.id,
+				linked: false
+			}
+		});
+		if (!result.ok) {
 			addToast('error', `${$t('adventures.collection_remove_location_error')}`);
 			return;
 		}
@@ -226,9 +234,19 @@
 	<CollectionPicker
 		locationId={adventure.id}
 		locationName={adventure.name}
-		onchange={(ids) => {
-			adventure.collections = ids;
-			if (collection?.id && !ids.includes(String(collection.id))) dispatch('unlink', adventure);
+		accountKey={user?.uuid ?? (user?.pk != null ? String(user.pk) : null)}
+		onchange={(ids, changed) => {
+			const current = adventure.collections ?? [];
+			adventure.collections = changed
+				? changed.linked
+					? [...new Set([...current, changed.collectionId])]
+					: current.filter((id) => String(id) !== String(changed.collectionId))
+				: ids;
+			if (
+				collection?.id &&
+				!adventure.collections.some((id) => String(id) === String(collection.id))
+			)
+				dispatch('unlink', adventure);
 		}}
 		onclose={() => (isCollectionModalOpen = false)}
 	/>

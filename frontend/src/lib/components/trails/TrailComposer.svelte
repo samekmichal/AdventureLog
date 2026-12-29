@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { apiErrorMessage } from '#lib/api/index.js';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { t } from 'svelte-i18n';
 	import type { Trail, WandererTrail } from '#lib/types.js';
 	import { addToast } from '#lib/toasts.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 	import WandererCard from '#lib/components/cards/WandererCard.svelte';
 	import PlusIcon from '~icons/mdi/plus';
 	import LinkIcon from '~icons/mdi/link';
@@ -18,6 +20,7 @@
 		locationId?: string | null;
 		/** Day trail. Exactly one of locationId or dayId. */
 		dayId?: string | null;
+		collectionId?: string | null;
 		userIsOwner?: boolean;
 		/** Show the link form, the Wanderer picker, or both. */
 		mode?: 'link' | 'wanderer' | 'both';
@@ -29,6 +32,7 @@
 	let {
 		locationId = null,
 		dayId = null,
+		collectionId = null,
 		userIsOwner = false,
 		mode = 'both',
 		dayChoices = [],
@@ -50,6 +54,7 @@
 	let wandererFetchedTrails: WandererTrail[] = $state([]);
 	let linkOpen = $state(true);
 	let wandererOpen = $state(true);
+	const accountKey = $derived(page.data?.user?.uuid ?? null);
 	const showLink = $derived(mode === 'both' ? linkOpen : mode === 'link');
 	const showWanderer = $derived(mode === 'both' ? wandererOpen : mode === 'wanderer');
 
@@ -91,16 +96,19 @@
 		}
 
 		try {
-			const res = await fetch('/api/trails/', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify(trailData)
+			const result = await offlineJsonRequest('/api/trails/', 'POST', trailData, {
+				accountKey,
+				collectionId,
+				entityType: 'trail',
+				mutation: 'create',
+				pendingData: trailData
 			});
-			if (!res.ok) {
-				const errorData = await res.json().catch(() => ({}));
-				throw new Error(apiErrorMessage(errorData, 'Failed to create trail'));
+			if (!result.response.ok) {
+				throw new Error(apiErrorMessage(result.data, 'Failed to create trail'));
 			}
-			const newTrail = (await res.json()) as Trail;
+			const newTrail = (
+				result.queued ? { ...trailData, id: result.localId, offline_pending: true } : result.data
+			) as Trail;
 			addToast('success', $t('adventures.trail_created_successfully'));
 			onCreated(newTrail);
 		} catch (error) {

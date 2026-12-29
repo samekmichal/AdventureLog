@@ -4,13 +4,15 @@
 	import { t } from 'svelte-i18n';
 	import MarkdownEditor from '../MarkdownEditor.svelte';
 	import { addToast } from '#lib/toasts.js';
+	import { createUuid } from '#lib/uuid.js';
 	import type { Collection, ContentImage, SlimCollection } from '#lib/types.js';
 	import DateInput from '../shared/DateInput.svelte';
-	import { addDays } from '#lib/collections/plan.js';
+	import { addDays, planEtagForCollection } from '#lib/collections/plan.js';
 	import { formatDisplayDate } from '#lib/dateFormat.js';
 	import { defaultTimezone } from '#lib/dateUtils.js';
 	import TimezoneSelector from '../TimezoneSelector.svelte';
 	import CollectionShareSheet from './CollectionShareSheet.svelte';
+	import { removePendingCollection, savePendingCollection } from '#lib/offlineCollections.js';
 
 	// Icons
 	import CollectionIcon from '~icons/mdi/folder-multiple';
@@ -26,9 +28,10 @@
 
 	interface Props {
 		collectionToEdit?: Collection | SlimCollection | null;
+		accountKey?: string | null;
 	}
 
-	let { collectionToEdit = null }: Props = $props();
+	let { collectionToEdit = null, accountKey = null }: Props = $props();
 
 	let collection: Collection = $state({
 		id: '',
@@ -162,6 +165,10 @@
 	}
 
 	function toSlimCollection(col: Collection): SlimCollection {
+		const locationCountFromList =
+			collectionToEdit && 'location_count' in collectionToEdit
+				? Number(collectionToEdit.location_count) || 0
+				: 0;
 		return {
 			id: col.id,
 			user: col.user,
@@ -181,11 +188,12 @@
 				const fromLocations = (col.locations || []).flatMap((loc) => loc.images || []);
 				return fromLocations.length > 0 ? fromLocations : availableImages;
 			})(),
-			location_count: (col.locations || []).length,
+			location_count: (col.locations || []).length || locationCountFromList,
 			shared_with: col.shared_with || [],
 			status: col.status ?? null,
 			days_until_start: col.days_until_start ?? null,
-			primary_image: col.primary_image ?? null
+			primary_image: col.primary_image ?? null,
+			offline_pending: col.offline_pending ?? false
 		};
 	}
 
@@ -276,15 +284,36 @@
 		isSaving = true;
 		try {
 			if (collection.id === '') {
+				const operationId = createUuid();
+				const clientId = createUuid();
+				payload.id = clientId;
+				const localCollection = {
+					...collection,
+					...payload,
+					id: clientId,
+					user: accountKey ?? collection.user,
+					primary_image_id: coverImageId,
+					offline_pending: true
+				} as Collection;
+				if (accountKey)
+					await savePendingCollection(accountKey, operationId, localCollection, false, 'create');
 				let res = await fetch('/api/collections', {
 					method: 'POST',
 					headers: {
-						'Content-Type': 'application/json'
+						'Content-Type': 'application/json',
+						'X-AdventureLog-Offline-Operation': operationId,
+						'X-AdventureLog-Local-Id': clientId,
+						...(accountKey ? { 'X-AdventureLog-Account-Key': String(accountKey) } : {})
 					},
 					body: JSON.stringify(payload)
 				});
 				let data = await res.json();
-				if (data.id) {
+				if (data.queued && data.local_id && data.operation_id && accountKey) {
+					collection = { ...localCollection, id: data.local_id };
+					addToast('info', 'Collection saved locally and will sync when you reconnect.');
+					dispatch('save', toSlimCollection(collection));
+				} else if (data.id) {
+					if (accountKey) await removePendingCollection(accountKey, clientId);
 					collection = data as Collection;
 					coverImageId = collection.primary_image?.id ?? null;
 					collection.primary_image_id = coverImageId;
@@ -295,30 +324,59 @@
 						dispatch('save', toSlimCollection(collection));
 					}
 				} else {
+					if (accountKey) await removePendingCollection(accountKey, clientId);
 					console.error(data);
 					addToast('error', apiErrorMessage(data, $t('collection.error_creating_collection')));
 				}
 			} else {
+				const operationId = createUuid();
+				const localCollection = {
+					...collection,
+					...payload,
+					offline_pending: true
+				} as Collection;
+				if (accountKey)
+					await savePendingCollection(
+						accountKey,
+						operationId,
+						localCollection as Record<string, any>,
+						false,
+						'update'
+					);
+				const etag = planEtagForCollection(String(collection.id), collection.updated_at);
 				let res = await fetch(`/api/collections/${collection.id}`, {
 					method: 'PATCH',
 					headers: {
-						'Content-Type': 'application/json'
+						'Content-Type': 'application/json',
+						'X-AdventureLog-Offline-Operation': operationId,
+						'X-AdventureLog-Local-Id': String(collection.id),
+						...(accountKey ? { 'X-AdventureLog-Account-Key': String(accountKey) } : {}),
+						...(etag ? { 'If-Match': etag } : {})
 					},
 					body: JSON.stringify(payload)
 				});
 				let data = await res.json();
-				if (data.id) {
+				if (data.queued && data.operation_id && accountKey) {
+					collection = localCollection;
+					addToast('info', 'Collection edit saved locally and will sync when you reconnect.');
+					dispatch('save', toSlimCollection(collection));
+				} else if (data.id) {
+					if (accountKey) await removePendingCollection(accountKey, String(collection.id));
 					collection = data as Collection;
 					coverImageId = collection.primary_image?.id ?? null;
 					collection.primary_image_id = coverImageId;
 					addToast('success', $t('collection.collection_edit_success'));
 					dispatch('save', toSlimCollection(collection));
 				} else {
+					if (accountKey) await removePendingCollection(accountKey, String(collection.id));
 					const fieldErrors = Object.entries(data)
 						.filter(([_, v]) => Array.isArray(v))
 						.map(([k, v]) => `${k}: ${(v as string[]).join(', ')}`)
 						.join('; ');
-					addToast('error', fieldErrors || $t('collection.error_editing_collection'));
+					addToast(
+						'error',
+						fieldErrors || apiErrorMessage(data, $t('collection.error_editing_collection'))
+					);
 				}
 			}
 		} finally {

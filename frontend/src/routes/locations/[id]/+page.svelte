@@ -942,6 +942,7 @@
 								<LocationCollectionChips
 									locationId={adventure.id}
 									locationName={adventure.name}
+									accountKey={data.user?.uuid}
 									canManage={isOwner}
 								/>
 							</DetailFact>

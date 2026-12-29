@@ -7,7 +7,7 @@ from datetime import date
 
 from rest_framework.test import APITestCase
 
-from adventures.models import Checklist, Location, Note, Visit
+from adventures.models import Activity, Checklist, Location, Note, Trail, Visit
 from core.testing import make_user
 
 
@@ -166,3 +166,35 @@ class OtherResourcesTests(APITestCase):
     def test_checklists(self):
         checklist = Checklist.objects.create(user=self.user, name='Gear', date=date(2026, 6, 1))
         self.check(f'/api/checklists/{checklist.id}/', 'name', 'a', 'b')
+
+
+class ActivityAndTrailConditionalWriteTests(APITestCase):
+    def setUp(self):
+        self.user = make_user('sync-tracks')
+        self.client.force_authenticate(user=self.user)
+        self.location = Location.objects.create(user=self.user, name='Reine')
+        self.visit = Visit.objects.create(location=self.location, start_date='2026-06-01T00:00:00Z')
+
+    def test_activity_patch_rejects_a_stale_etag(self):
+        activity = Activity.objects.create(user=self.user, visit=self.visit, name='Hike')
+        url = f'/api/activities/{activity.id}/'
+        stale = self.client.get(url)['ETag']
+
+        changed = self.client.patch(url, {'name': 'Changed'}, format='json')
+        self.assertEqual(changed.status_code, 200, changed.content)
+        refused = self.client.patch(url, {'name': 'Mine'}, format='json', HTTP_IF_MATCH=stale)
+
+        self.assertEqual(refused.status_code, 412, refused.content)
+        self.assertEqual(refused.json()['code'], 'precondition_failed')
+
+    def test_trail_patch_rejects_a_stale_etag(self):
+        trail = Trail.objects.create(user=self.user, location=self.location, name='Path', link='https://example.com/path')
+        url = f'/api/trails/{trail.id}/'
+        stale = self.client.get(url)['ETag']
+
+        changed = self.client.patch(url, {'name': 'Changed'}, format='json')
+        self.assertEqual(changed.status_code, 200, changed.content)
+        refused = self.client.patch(url, {'name': 'Mine'}, format='json', HTTP_IF_MATCH=stale)
+
+        self.assertEqual(refused.status_code, 412, refused.content)
+        self.assertEqual(refused.json()['code'], 'precondition_failed')

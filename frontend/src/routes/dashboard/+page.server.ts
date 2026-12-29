@@ -1,4 +1,4 @@
-import { redirect } from '@sveltejs/kit';
+import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import type { DashboardData } from '#lib/types.js';
 
@@ -15,6 +15,9 @@ const emptyDashboard: DashboardData = {
 };
 
 export const load = (async (event) => {
+	if (event.locals.backendUnavailable) {
+		throw error(503, 'The backend is temporarily unavailable.');
+	}
 	if (!event.locals.user) {
 		return redirect(302, '/login');
 	}
@@ -32,13 +35,20 @@ export const load = (async (event) => {
 
 		if (!res.ok) {
 			console.error('Failed to fetch dashboard data', res.status);
+			if (res.status >= 500) {
+				event.locals.backendUnavailable = true;
+				throw error(503, 'The backend is temporarily unavailable.');
+			}
+			if (res.status === 401) return redirect(302, '/login');
 			loadError = true;
 		} else {
 			dashboard = await res.json();
 		}
-	} catch (error) {
-		console.error('Error loading dashboard', error);
-		loadError = true;
+	} catch (cause) {
+		console.error('Error loading dashboard', cause);
+		if (cause && typeof cause === 'object' && 'status' in cause) throw cause;
+		event.locals.backendUnavailable = true;
+		throw error(503, 'The backend is temporarily unavailable.');
 	}
 
 	return {

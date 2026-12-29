@@ -2973,6 +2973,17 @@ paths:
         required: true
       tags:
       - Day plan
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DayDuplicateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DayDuplicateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DayDuplicateRequest'
       security:
       - ApiKeyAuth: []
       - ApiKeyAuthorization: []
@@ -12496,6 +12507,10 @@ components:
           format: uuid
           nullable: true
           readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
       required:
       - day_index
       - geojson
@@ -12504,6 +12519,7 @@ components:
       - promoted_activity
       - promoted_location
       - promoted_visit
+      - updated_at
       - user
     ActivityAnalysis:
       type: object
@@ -14694,9 +14710,40 @@ components:
         * `mdy` - MM/DD/YYYY
         * `dmy` - DD/MM/YYYY
         * `ymd` - YYYY-MM-DD
+    DayDuplicateItemRequest:
+      type: object
+      properties:
+        source_id:
+          type: string
+          format: uuid
+          description: The source placement on the day being duplicated.
+        id:
+          type: string
+          format: uuid
+          description: The client-generated id for the copied placement.
+      required:
+      - id
+      - source_id
+    DayDuplicateRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Optional client-generated day id; retries with the same id
+            are idempotent.
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/DayDuplicateItemRequest'
     DayInsertRequest:
       type: object
       properties:
+        id:
+          type: string
+          format: uuid
+          description: Optional client-generated day id; retries with the same id
+            are idempotent.
         position:
           type: integer
           minimum: 1
@@ -15845,6 +15892,11 @@ components:
           nullable: true
           description: 'Trips keyed by date: the day. Day-based trips accept it instead
             of `day_index`.'
+        id:
+          type: string
+          format: uuid
+          description: Optional client-generated placement id; retries with the same
+            id are idempotent.
         content_type:
           allOf:
           - $ref: '#/components/schemas/PlaceableContentTypeEnum'
@@ -20907,6 +20959,10 @@ components:
           nullable: true
           description: The GPX track as GeoJSON.
           readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
       required:
       - created_at
       - day_index
@@ -20914,6 +20970,7 @@ components:
       - id
       - name
       - provider
+      - updated_at
       - user
       - wanderer_data
       - wanderer_link

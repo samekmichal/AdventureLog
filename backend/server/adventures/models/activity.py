@@ -68,6 +68,7 @@ class Trail(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     images = GenericRelation('ContentImage', related_query_name='trail')
 
@@ -180,6 +181,8 @@ class Activity(models.Model):
     external_service_id = models.CharField(max_length=100, blank=True, null=True)  # E.g., Strava ID
     # Credit a provider requires next to the activity, e.g. "Garmin Forerunner 965" (#895).
     source_attribution = models.CharField(max_length=100, blank=True, null=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
 
     images = GenericRelation('ContentImage', related_query_name='activity')
 

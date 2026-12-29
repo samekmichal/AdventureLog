@@ -242,6 +242,7 @@ export type Location = {
 	region?: Region | null;
 	country?: Country | null;
 	trails: Trail[];
+	offline_pending?: boolean;
 };
 
 export type DuplicateLocationReason = 'similar_name' | 'nearby_coordinates' | 'similar_address';
@@ -366,6 +367,10 @@ export type Collection = {
 	day_images?: DayImage[];
 	status: 'upcoming' | 'in_progress' | 'completed' | null;
 	days_until_start: number | null;
+	/** Client-only marker for a collection saved to the offline outbox. */
+	offline_pending?: boolean;
+	/** Client-only marker when the server rejected an offline edit. */
+	offline_sync_error?: string;
 };
 
 export type SlimCollection = {
@@ -391,6 +396,10 @@ export type SlimCollection = {
 	primary_image?: ContentImage | null;
 	status: 'upcoming' | 'in_progress' | 'completed' | null;
 	days_until_start: number | null;
+	/** Client-only marker for a collection saved to the offline outbox. */
+	offline_pending?: boolean;
+	/** Client-only marker when the server rejected an offline edit. */
+	offline_sync_error?: string;
 };
 
 export type GeocodeSearchResult = {
@@ -783,6 +792,7 @@ export type Visit = {
 	location: string;
 	created_at: string;
 	updated_at: string;
+	offline_pending?: boolean;
 };
 
 export type TransportationVisit = {
@@ -943,6 +953,7 @@ export type CollectionItineraryDay = {
 	description: string | null; // Optional description for the day
 	created_at: string; // ISO 8601 date string
 	updated_at: string; // ISO 8601 date string
+	offline_pending?: boolean;
 };
 
 export type CollectionItineraryLinkedItem = {
@@ -972,6 +983,7 @@ export type CollectionItineraryItem = {
 	updated_at?: string;
 	start_datetime: string | null; // Computed property - ISO 8601 date string
 	end_datetime: string | null; // Computed property - ISO 8601 date string
+	offline_pending?: boolean;
 };
 
 export type DayPlanState = {

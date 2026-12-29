@@ -19,6 +19,7 @@
 	import SaveIcon from '~icons/mdi/content-save';
 	import CloseIcon from '~icons/mdi/close';
 	import FileIcon from '~icons/mdi/file-document-outline';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	interface Props {
 		note?: Note | null;
@@ -133,38 +134,38 @@
 
 		if (note && note.id) {
 			console.log('newNote', newNote);
-			const res = await fetch(`/api/notes/${note.id}`, {
-				method: 'PATCH',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify(newNote)
+			const result = await offlineJsonRequest(`/api/notes/${note.id}`, 'PATCH', newNote, {
+				accountKey: user?.uuid,
+				collectionId: collection.id,
+				entityType: 'note',
+				localId: String(note.id),
+				mutation: 'update',
+				pendingData: { ...note, ...newNote, id: note.id }
 			});
-			if (res.ok) {
-				let data = await res.json();
-				if (data) {
-					dispatch('save', data);
-				}
+			if (result.response.ok) {
+				const data = result.queued
+					? { ...note, ...newNote, id: note.id, offline_pending: true }
+					: result.data;
+				if (data) dispatch('save', data);
 			} else {
 				console.error('Failed to save note');
 			}
 		} else {
 			console.log('newNote', newNote);
-			const res = await fetch(`/api/notes/`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify(newNote)
+			const result = await offlineJsonRequest(`/api/notes/`, 'POST', newNote, {
+				accountKey: user?.uuid,
+				collectionId: collection.id,
+				entityType: 'note',
+				mutation: 'create',
+				pendingData: { ...newNote }
 			});
-			if (res.ok) {
-				let data = await res.json();
-				if (data) {
-					dispatch('create', data);
-				}
+			if (result.response.ok) {
+				const data = result.queued
+					? { ...newNote, id: result.localId, offline_pending: true }
+					: result.data;
+				if (data) dispatch('create', data);
 			} else {
-				let data = await res.json();
-				console.error($t('notes.failed_to_save'), data);
+				console.error($t('notes.failed_to_save'), result.data);
 			}
 		}
 	}

@@ -1,4 +1,4 @@
-import { fail, redirect } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 const PUBLIC_SERVER_URL = process.env['PUBLIC_SERVER_URL'];
 import type { Location, Collection, SlimCollection } from '#lib/types.js';
@@ -10,6 +10,9 @@ import { checkLink } from '#lib';
 const serverEndpoint = PUBLIC_SERVER_URL || 'http://localhost:8000';
 
 export const load = (async (event) => {
+	if (event.locals.backendUnavailable) {
+		throw error(503, 'The backend is temporarily unavailable.');
+	}
 	if (!event.locals.user) {
 		return redirect(302, '/login');
 	}
@@ -63,6 +66,10 @@ export const load = (async (event) => {
 		// Check if main collections request failed (most critical)
 		if (!collectionsRes.ok) {
 			console.error('Failed to fetch collections:', collectionsRes.status);
+			if (collectionsRes.status >= 500) {
+				event.locals.backendUnavailable = true;
+				throw error(503, 'The backend is temporarily unavailable.');
+			}
 			return redirect(302, '/login');
 		}
 
@@ -90,9 +97,11 @@ export const load = (async (event) => {
 				invites: invitesData
 			}
 		};
-	} catch (error) {
-		console.error('Error fetching data:', error);
-		return redirect(302, '/login');
+	} catch (cause) {
+		console.error('Error fetching data:', cause);
+		if (cause && typeof cause === 'object' && 'status' in cause) throw cause;
+		event.locals.backendUnavailable = true;
+		throw error(503, 'The backend is temporarily unavailable.');
 	}
 }) satisfies PageServerLoad;
 

@@ -30,6 +30,7 @@
 	import TrailComposer from '../trails/TrailComposer.svelte';
 	import { page } from '$app/state';
 	import { dateFormatFromUser, formatDisplayDate } from '#lib/dateFormat.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	interface Props {
 		// Props
@@ -38,6 +39,7 @@
 		itemName?: string;
 		trails?: Trail[];
 		itemId?: string;
+		collectionId?: string | null;
 		measurementSystem?: 'metric' | 'imperial';
 		userIsOwner?: boolean;
 		pendingGooglePhotoUrls?: string[];
@@ -50,6 +52,7 @@
 		itemName = '',
 		trails = $bindable([]),
 		itemId = '',
+		collectionId = null,
 		measurementSystem = 'metric',
 		userIsOwner = false,
 		pendingGooglePhotoUrls = $bindable([]),
@@ -111,22 +114,27 @@
 		};
 
 		try {
-			const res = await fetch('/api/trails/', {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify(trailData)
+			const result = await offlineJsonRequest('/api/trails/', 'POST', trailData, {
+				accountKey: page.data?.user?.uuid,
+				collectionId,
+				entityType: 'trail',
+				mutation: 'create',
+				pendingData: trailData
 			});
 
-			if (res.ok) {
-				const newTrail = await res.json();
+			if (result.response.ok) {
+				const newTrail = result.queued
+					? ({
+							...trailData,
+							id: result.localId ?? result.operationId,
+							offline_pending: true
+						} as unknown as Trail)
+					: (result.data as Trail);
 				updateTrailsList(newTrail);
 				addToast('success', $t('adventures.trail_created_successfully'));
 				resetTrailForm();
 			} else {
-				const errorData = await res.json();
-				throw new Error(apiErrorMessage(errorData, 'Failed to create trail'));
+				throw new Error(apiErrorMessage(result.data, 'Failed to create trail'));
 			}
 		} catch (error) {
 			console.error('Trail creation error:', error);
@@ -306,16 +314,19 @@
 		};
 
 		try {
-			const res = await fetch(`/api/trails/${trailToEdit.id}`, {
-				method: 'PATCH',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify(trailData)
+			const result = await offlineJsonRequest(`/api/trails/${trailToEdit.id}`, 'PATCH', trailData, {
+				accountKey: page.data?.user?.uuid,
+				collectionId,
+				entityType: 'trail',
+				mutation: 'update',
+				localId: trailToEdit.id,
+				pendingData: { ...trailToEdit, ...trailData }
 			});
 
-			if (res.ok) {
-				const updatedTrail = await res.json();
+			if (result.response.ok) {
+				const updatedTrail = result.queued
+					? ({ ...trailToEdit, ...trailData, offline_pending: true } as Trail)
+					: (result.data as Trail);
 				trails = trails.map((trail) => (trail.id === trailToEdit!.id ? updatedTrail : trail));
 				addToast('success', $t('adventures.trail_updated_successfully'));
 				cancelEditingTrail();
@@ -330,11 +341,17 @@
 
 	async function removeTrail(trailId: string) {
 		try {
-			const res = await fetch(`/api/trails/${trailId}`, {
-				method: 'DELETE'
+			const result = await offlineJsonRequest(`/api/trails/${trailId}`, 'DELETE', undefined, {
+				accountKey: page.data?.user?.uuid,
+				collectionId,
+				entityType: 'trail',
+				mutation: 'delete',
+				localId: trailId,
+				deleted: true,
+				pendingData: { id: trailId }
 			});
 
-			if (res.status === 204) {
+			if (result.response.ok) {
 				trails = trails.filter((trail) => trail.id !== trailId);
 				addToast('success', $t('adventures.trail_removed_successfully'));
 			} else {
@@ -459,6 +476,7 @@
 						<TrailComposer
 							{userIsOwner}
 							locationId={itemId}
+							{collectionId}
 							mode={showWandererForm ? 'wanderer' : 'link'}
 							onCreated={(trail) => {
 								trails = [...trails, trail];

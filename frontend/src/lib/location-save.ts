@@ -1,12 +1,14 @@
 import { apiErrorMessage } from '#lib/api/index.js';
 import { DEFAULT_CURRENCY, normalizeMoneyPayload } from '#lib/money.js';
 import type { Location } from '#lib/types.js';
+import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 type SaveLocationInput = {
 	location: Partial<Location>;
 	locationToEdit?: { id: string } | null;
 	collectionId?: string | null;
 	defaultCurrency?: string;
+	accountKey?: string | null;
 };
 
 function toFixedCoordinate(value: unknown): number | null {
@@ -37,7 +39,8 @@ export async function saveLocation({
 	location,
 	locationToEdit = null,
 	collectionId = null,
-	defaultCurrency = DEFAULT_CURRENCY
+	defaultCurrency = DEFAULT_CURRENCY,
+	accountKey = null
 }: SaveLocationInput): Promise<Location> {
 	const payload: Record<string, any> = {
 		...location,
@@ -75,18 +78,31 @@ export async function saveLocation({
 		payload.price_currency = normalized.price_currency;
 	}
 
-	const res = await fetch(isUpdate ? `/api/locations/${locationToEdit?.id}` : '/api/locations', {
-		method: isUpdate ? 'PATCH' : 'POST',
-		headers: {
-			'Content-Type': 'application/json'
-		},
-		body: JSON.stringify(payload)
-	});
+	const result = await offlineJsonRequest(
+		isUpdate ? `/api/locations/${locationToEdit?.id}` : '/api/locations',
+		isUpdate ? 'PATCH' : 'POST',
+		payload,
+		{
+			accountKey,
+			collectionId,
+			entityType: 'location',
+			localId: isUpdate ? String(locationToEdit?.id) : undefined,
+			mutation: isUpdate ? 'update' : 'create',
+			pendingData: isUpdate ? { ...locationToEdit, ...payload, id: locationToEdit?.id } : payload
+		}
+	);
 
-	if (!res.ok) {
-		const errorData = await res.json().catch(() => ({}));
+	if (!result.response.ok) {
+		const errorData = result.data ?? {};
 		throw new Error(parseApiError(errorData));
 	}
 
-	return res.json();
+	if (result.queued) {
+		return {
+			...(result.body as Record<string, any>),
+			id: result.localId,
+			offline_pending: true
+		} as unknown as Location;
+	}
+	return result.data as Location;
 }

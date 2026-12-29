@@ -20,6 +20,7 @@
 	import CardActionsMenu from './parts/CardActionsMenu.svelte';
 	import ClipboardListOutline from '~icons/mdi/clipboard-list-outline';
 	import { dateFormatFromUser, formatDisplayDate } from '#lib/dateFormat.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	interface Props {
 		checklist: Checklist;
@@ -72,10 +73,21 @@
 	}
 
 	async function deleteChecklist() {
-		const res = await fetch(`/api/checklists/${checklist.id}`, {
-			method: 'DELETE'
-		});
-		if (res.ok) {
+		const result = await offlineJsonRequest(
+			`/api/checklists/${checklist.id}`,
+			'DELETE',
+			undefined,
+			{
+				accountKey: user?.uuid,
+				collectionId: collection.id,
+				entityType: 'checklist',
+				localId: String(checklist.id),
+				mutation: 'delete',
+				pendingData: checklist,
+				deleted: true
+			}
+		);
+		if (result.response.ok) {
 			addToast('success', $t('checklist.checklist_deleted'));
 			isWarningModalOpen = false;
 			dispatch('delete', checklist.id);
@@ -86,13 +98,21 @@
 
 	async function removeFromItinerary() {
 		let itineraryItemId = itineraryItem?.id;
-		let res = await fetch(
+		const result = await offlineJsonRequest(
 			`/api/collections/${itineraryItem?.collection}/itinerary-items/${itineraryItemId}/`,
+			'DELETE',
+			undefined,
 			{
-				method: 'DELETE'
+				accountKey: user?.uuid,
+				collectionId: itineraryItem?.collection,
+				entityType: 'itinerary',
+				localId: itineraryItemId,
+				mutation: 'delete',
+				pendingData: itineraryItem ?? {},
+				deleted: true
 			}
 		);
-		if (res.ok) {
+		if (result.response.ok) {
 			addToast('info', $t('itinerary.item_remove_success'));
 			dispatch('removeFromItinerary', itineraryItem);
 		} else {
@@ -113,22 +133,26 @@
 		checklist = { ...checklist, items: updatedItems };
 
 		try {
-			const res = await fetch(`/api/checklists/${checklist.id}`, {
-				method: 'PATCH',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify({
-					name: checklist.name,
-					date: dateForApi,
-					items: updatedItems,
-					collection: checklist.collection,
-					is_public: checklist.is_public
-				})
+			const payload = {
+				name: checklist.name,
+				date: dateForApi,
+				items: updatedItems,
+				collection: checklist.collection,
+				is_public: checklist.is_public
+			};
+			const result = await offlineJsonRequest(`/api/checklists/${checklist.id}`, 'PATCH', payload, {
+				accountKey: user?.uuid,
+				collectionId: collection.id,
+				entityType: 'checklist',
+				localId: String(checklist.id),
+				mutation: 'update',
+				pendingData: { ...checklist, ...payload, id: checklist.id }
 			});
 
-			if (res.ok) {
-				const data = await res.json();
+			if (result.response.ok) {
+				const data = result.queued
+					? { ...checklist, ...payload, id: checklist.id, offline_pending: true }
+					: result.data;
 				if (data) {
 					checklist = data;
 					dispatch('update', data);

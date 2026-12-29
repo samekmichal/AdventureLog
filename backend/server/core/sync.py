@@ -23,6 +23,7 @@ from core.exceptions import APIError
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _CHANGING_METHODS = {'PUT', 'PATCH', 'DELETE'}
+PLAN_ETAG_HEADER = 'X-AdventureLog-Plan-ETag'
 # Actions whose response is one record.
 _ETAG_ACTIONS = {'retrieve', 'create', 'update', 'partial_update'}
 
@@ -34,6 +35,23 @@ def etag_for_time(updated_at):
 
 def etag_for(instance):
     return etag_for_time(instance.updated_at)
+
+
+def touch_plan_revision(collection):
+    """Advance and return a collection's complete-plan revision."""
+    collection.refresh_from_db(fields=['updated_at'])
+    collection.save(update_fields=['updated_at'])
+    collection.refresh_from_db(fields=['updated_at'])
+    return collection
+
+
+def set_plan_etag(response, collection, *, refresh=True):
+    """Expose the complete-plan revision without replacing a row ``ETag``."""
+    if refresh:
+        collection.refresh_from_db(fields=['updated_at'])
+    response[PLAN_ETAG_HEADER] = etag_for(collection)
+    response.setdefault('Cache-Control', 'private, no-store')
+    return response
 
 
 def if_match_allows(header, current_etag):
@@ -76,12 +94,17 @@ class ConditionalWritesMixin:
         header = self.request.headers.get('If-Match')
         if header is None or self.request.method not in _CHANGING_METHODS:
             return instance
+        # Some records are children of a broader revision (for example an
+        # itinerary item inside a collection).  Let that view lock the parent
+        # before this row so conditional writes use the same order as bulk
+        # plan actions: collection first, item second.
+        self._before_conditional_lock(instance)
         # Lock the row, then read it again: another writer may have committed since it was fetched.
         locked = type(instance)._default_manager.select_for_update().filter(pk=instance.pk).first()
         if locked is None:
             raise NotFound()
         instance.refresh_from_db()
-        if not if_match_allows(header, etag_for(instance)):
+        if not self._if_match_allows(instance, header):
             raise APIError(
                 'This record has changed since you last read it.',
                 code='precondition_failed',
@@ -89,6 +112,17 @@ class ConditionalWritesMixin:
                 current=self.get_serializer(instance).data,
             )
         return instance
+
+    def _before_conditional_lock(self, instance):
+        """Hook for views that must lock a parent revision before the row."""
+        return None
+
+    def _if_match_allows(self, instance, header):
+        """Hook for a view that supports a broader revision than one row."""
+        override = getattr(self, '_conditional_match_allows_override', None)
+        if override is not None:
+            return override(instance, header)
+        return if_match_allows(header, etag_for(instance))
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)

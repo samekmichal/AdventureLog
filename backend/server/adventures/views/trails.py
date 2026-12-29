@@ -10,6 +10,7 @@ from adventures.serializers import TrailSerializer
 from adventures.services import day_plan
 from adventures.services.day_plan.files import trail_collection
 from core.exceptions import APIError
+from core.sync import ConditionalWritesMixin, ClientIdsMixin
 
 
 @extend_schema_view(
@@ -20,7 +21,7 @@ from core.exceptions import APIError
     ),
     partial_update=extend_schema(description='The location, day or collection cannot be changed.'),
 )
-class TrailViewSet(viewsets.ModelViewSet):
+class TrailViewSet(ConditionalWritesMixin, ClientIdsMixin, viewsets.ModelViewSet):
     """Trails: a link to a route, or a trail from a Wanderer server, on a location, a trip day or Ideas."""
 
     openapi_tags = ['Trails']

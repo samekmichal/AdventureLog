@@ -39,6 +39,7 @@
 	import DateInput from '../shared/DateInput.svelte';
 	import { addToast } from '#lib/toasts.js';
 	import CalendarTodayIcon from '~icons/mdi/calendar-today';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	interface Props {
 		// Props
@@ -251,21 +252,34 @@
 			// If editing an existing visit, patch instead of creating new
 			if (visitIdEditing) {
 				const editingId = visitIdEditing;
-				const response = await fetch(`/api/visits/${editingId}/`, {
-					method: 'PATCH',
-					headers: {
-						'Content-Type': 'application/json'
-					},
-					body: JSON.stringify({
-						start_date: utcStartDate,
-						end_date: utcEndDate,
-						notes: note,
-						timezone: selectedStartTimezone
-					})
+				const payload = {
+					start_date: utcStartDate,
+					end_date: utcEndDate,
+					notes: note,
+					timezone: selectedStartTimezone
+				};
+				const existing = visits?.find((visit) => String(visit.id) === String(editingId));
+				const result = await offlineJsonRequest(`/api/visits/${editingId}/`, 'PATCH', payload, {
+					accountKey: page.data?.user?.uuid,
+					collectionId: collection?.id,
+					entityType: 'visit',
+					localId: String(editingId),
+					mutation: 'update',
+					pendingData: { ...existing, ...payload, id: editingId, location: objectId }
 				});
 
-				if (response.ok) {
-					const updatedVisit: Visit = await response.json();
+				if (result.response.ok) {
+					const updatedVisit: Visit = (
+						result.queued
+							? {
+									...existing,
+									...payload,
+									id: editingId,
+									location: objectId,
+									offline_pending: true
+								}
+							: result.data
+					) as Visit;
 					visits = visits
 						? visits.map((v) => (v.id === editingId ? updatedVisit : v))
 						: [updatedVisit];
@@ -277,36 +291,39 @@
 					addToast('success', $t('adventures.visit_updated'));
 					visitIdEditing = null;
 				} else {
-					const errorText = await response.text();
+					const errorText = JSON.stringify(result.data);
 					addToast('error', $t('adventures.visit_update_failed') || errorText);
 					return false;
 				}
 			} else {
 				// post to /api/visits for new visit
-				const response = await fetch('/api/visits/', {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json'
-					},
-					body: JSON.stringify({
-						object_id: objectId,
-						start_date: utcStartDate,
-						end_date: utcEndDate,
-						notes: note,
-						timezone: selectedStartTimezone,
-						location: objectId
-					})
+				const payload = {
+					object_id: objectId,
+					start_date: utcStartDate,
+					end_date: utcEndDate,
+					notes: note,
+					timezone: selectedStartTimezone,
+					location: objectId
+				};
+				const result = await offlineJsonRequest('/api/visits/', 'POST', payload, {
+					accountKey: page.data?.user?.uuid,
+					collectionId: collection?.id,
+					entityType: 'visit',
+					mutation: 'create',
+					pendingData: payload
 				});
 
-				if (response.ok) {
-					const newVisit: Visit = await response.json();
+				if (result.response.ok) {
+					const newVisit: Visit = (
+						result.queued ? { ...payload, id: result.localId, offline_pending: true } : result.data
+					) as Visit;
 					visits = visits ? [...visits, newVisit] : [newVisit];
 					dispatch('visitAdded', newVisit);
 					if (!isAuto) {
 						addToast('success', $t('adventures.visit_added'));
 					}
 				} else {
-					const errorText = await response.text();
+					const errorText = JSON.stringify(result.data);
 					addToast('error', $t('adventures.visit_add_failed') || errorText);
 					return false;
 				}
@@ -370,11 +387,35 @@
 		if (!confirm($t('adventures.confirm_delete_activity'))) return;
 
 		try {
-			const response = await fetch(`/api/activities/${activityId}/`, {
-				method: 'DELETE'
-			});
+			const result = await offlineJsonRequest(
+				`/api/activities/${activityId}/`,
+				'DELETE',
+				undefined,
+				{
+					accountKey: page.data?.user?.uuid,
+					collectionId: collection?.id,
+					entityType: 'activity',
+					localId: String(activityId),
+					mutation: 'delete',
+					pendingData: { id: activityId, visit: visitId },
+					deleted: true
+				}
+			);
 
-			if (response.ok) {
+			if (result.response.ok) {
+				if (result.queued) {
+					visits = (visits ?? []).map((visit) =>
+						String(visit.id) === String(visitId)
+							? {
+									...visit,
+									activities: (visit.activities ?? []).filter(
+										(item) => String(item.id) !== String(activityId)
+									)
+								}
+							: visit
+					);
+					return;
+				}
 				// Refetch the location data to get the updated visits with correct IDs
 
 				const locationResponse = await fetch(`/api/locations/${objectId}/`);
@@ -385,7 +426,7 @@
 					console.error('Failed to refetch location data:', await locationResponse.text());
 				}
 			} else {
-				console.error('Failed to delete activity:', await response.text());
+				console.error('Failed to delete activity:', result.data);
 			}
 		} catch (error) {
 			console.error('Error deleting activity:', error);
@@ -393,6 +434,10 @@
 	}
 
 	function editVisit(visit: Visit) {
+		if (visit.offline_pending) {
+			addToast('info', 'This visit must finish syncing before it can be edited.');
+			return;
+		}
 		isEditing = true;
 		visitIdEditing = visit.id;
 		const isAllDayEvent = isVisitAllDay(visit.start_date, visit.end_date);
@@ -446,6 +491,11 @@
 
 	function removeVisit(visitId: string) {
 		const previousVisits = visits ? [...visits] : [];
+		const removedVisit = previousVisits.find((visit) => String(visit.id) === String(visitId));
+		if (removedVisit?.offline_pending) {
+			addToast('info', 'This visit must finish syncing before it can be removed.');
+			return;
+		}
 		if (visits) {
 			visits = visits.filter((v) => v.id !== visitId);
 		}
@@ -457,11 +507,17 @@
 		}
 
 		// make the DELETE request
-		fetch(`/api/visits/${visitId}/`, {
-			method: 'DELETE'
-		}).then((response) => {
-			if (!response.ok) {
-				console.error('Error deleting visit:', response.statusText);
+		offlineJsonRequest(`/api/visits/${visitId}/`, 'DELETE', undefined, {
+			accountKey: page.data?.user?.uuid,
+			collectionId: collection?.id,
+			entityType: 'visit',
+			localId: String(visitId),
+			mutation: 'delete',
+			pendingData: { ...(removedVisit ?? {}), id: visitId },
+			deleted: true
+		}).then((result) => {
+			if (!result.response.ok) {
+				console.error('Error deleting visit:', result.response.statusText);
 				visits = previousVisits;
 				addToast('error', $t('adventures.visit_add_failed'));
 			} else {
@@ -654,6 +710,7 @@
 				<button
 					class="btn btn-outline btn-success btn-xs gap-1"
 					title={$t('adventures.add_activity')}
+					disabled={visit.offline_pending}
 					onclick={() => (activityComposer = { visitId: visit.id, activity: null })}
 				>
 					<UploadIcon class="w-3 h-3" />
@@ -820,6 +877,8 @@
 											{#key activityComposer.activity?.id}
 												<ActivityComposer
 													visitId={visit.id}
+													collectionId={collection?.id}
+													accountKey={page.data?.user?.uuid}
 													activity={activityComposer.activity}
 													dateStart={visit.start_date}
 													dateEnd={visit.end_date}

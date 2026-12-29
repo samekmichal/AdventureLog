@@ -36,14 +36,22 @@ def log_visited(item, visit_date=None):
     projected date; ``visit_date`` is required when the trip has no anchor or the
     placement is in Ideas. Both visit bounds are always set.
     """
-    from adventures.models import Visit
+    from adventures.models import CollectionItineraryItem, Visit
 
     if item_kind(item) != 'location':
         raise DayPlanError('Only location stops can be logged as visited.')
-    if item.logged_visit_id:
-        return item.logged_visit, False
 
     with transaction.atomic():
+        # A day-wide log and the activity-specific log may target the same
+        # stop concurrently.  Re-read and lock the placement before checking
+        # or assigning its visit.
+        item = CollectionItineraryItem.objects.select_for_update(of=('self',)).select_related(
+            'collection', 'day', 'content_type'
+        ).get(pk=item.pk)
+        if item_kind(item) != 'location':
+            raise DayPlanError('Only location stops can be logged as visited.')
+        if item.logged_visit_id:
+            return item.logged_visit, False
         anchor = item.collection.start_date
         start_index, end_index = span_bounds(item)
         start_day = projected_date(anchor, start_index) if start_index else None
@@ -78,26 +86,27 @@ def log_day(collection, day, visit_date=None):
     Day activities are copied onto the visit when the day has one location stop.
     The day activity stays on the day.
     """
-    from adventures.models import CollectionItineraryItem
+    from adventures.models import Activity, Collection, CollectionItineraryDay, CollectionItineraryItem
     from .files import promote_ready_activities
-
-    items = CollectionItineraryItem.objects.filter(
-        collection=collection,
-        day=day,
-        is_optional=False,
-        logged_visit__isnull=True,
-        content_type__model='location',
-    ).select_related('day', 'content_type', 'collection').order_by('order')
-    pending_activities = False
-    from adventures.models import Activity
-    if Activity.objects.filter(day=day, promoted_activity__isnull=True).exists():
-        pending_activities = True
-    if not items and not pending_activities:
-        return []
-    if collection.start_date is None and visit_date is None and (items or pending_activities):
-        raise DayPlanError('Choose the date you visited.', code='date_required')
-    logged = []
     with transaction.atomic():
+        # Activity-specific logging follows the same collection-first order.
+        # Lock the day and the candidate placements before taking activity
+        # locks, so concurrent day/activity logging cannot promote twice.
+        collection = Collection.objects.select_for_update().get(pk=collection.pk)
+        day = CollectionItineraryDay.objects.select_for_update().get(pk=day.pk)
+        items = list(CollectionItineraryItem.objects.filter(
+            collection=collection,
+            day=day,
+            is_optional=False,
+            logged_visit__isnull=True,
+            content_type__model='location',
+        ).select_for_update(of=('self',)).select_related('day', 'content_type', 'collection').order_by('order'))
+        pending_activities = Activity.objects.filter(day=day, promoted_activity__isnull=True).exists()
+        if not items and not pending_activities:
+            return []
+        if collection.start_date is None and visit_date is None and (items or pending_activities):
+            raise DayPlanError('Choose the date you visited.', code='date_required')
+        logged = []
         for item in items:
             visit, _ = log_visited(item, visit_date)
             logged.append(item)

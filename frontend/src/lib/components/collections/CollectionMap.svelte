@@ -32,6 +32,7 @@
 		placementType,
 		errorMessage,
 		indexedDays,
+		planEtagForCollection,
 		pinCoversDay,
 		planRequest,
 		type PlanPin
@@ -723,19 +724,58 @@
 				? await planRequest<any>(
 						`/api/collections/${collection.id}/itinerary-items/${ideasItem.id}/`,
 						'PATCH',
-						{ day_index: dayIndex, is_global: false }
+						{ day_index: dayIndex, is_global: false },
+						{
+							accountKey: user?.uuid,
+							collectionId: collection.id,
+							entityType: 'itinerary',
+							mutation: 'action',
+							clientId: false,
+							ifMatch: planEtagForCollection(collection.id, collection.updated_at),
+							localId: ideasItem.id
+						}
 					)
-				: await planRequest<any>(`/api/collections/${collection.id}/itinerary-items/`, 'POST', {
-						content_type: props.type,
-						object_id: objectId,
-						day_index: dayIndex,
-						is_global: false
-					});
+				: await planRequest<any>(
+						`/api/collections/${collection.id}/itinerary-items/`,
+						'POST',
+						{
+							content_type: props.type,
+							object_id: objectId,
+							day_index: dayIndex,
+							is_global: false
+						},
+						{
+							accountKey: user?.uuid,
+							collectionId: collection.id,
+							entityType: 'itinerary',
+							mutation: 'create',
+							clientId: true,
+							ifMatch: planEtagForCollection(collection.id, collection.updated_at)
+						}
+					);
 			if (!res.ok) {
 				addToast('error', errorMessage(res.data, $t('itinerary.save_failed')));
 				return;
 			}
-			const { updated_object: _updated, ...item } = res.data;
+			const { updated_object: _updated, ...item } = res.queued
+				? {
+						id: res.localId ?? res.operationId!,
+						collection: collection.id,
+						content_type: props.type,
+						object_id: objectId,
+						object_name: props.type,
+						day_index: dayIndex,
+						is_global: false,
+						order: 0,
+						day: planDays.find((day) => day.index === dayIndex)?.id ?? null,
+						date: planDays.find((day) => day.index === dayIndex)?.date ?? null,
+						created_at: new Date().toISOString(),
+						updated_at: new Date().toISOString(),
+						start_datetime: null,
+						end_datetime: null,
+						offline_pending: true
+					}
+				: res.data;
 			const byId = new Map((collection.itinerary ?? []).map((row) => [String(row.id), row]));
 			byId.set(String(item.id), item);
 			collection.itinerary = [...byId.values()];

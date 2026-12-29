@@ -1,6 +1,7 @@
 import importlib
 import io
 import json
+import uuid
 import zipfile
 from datetime import date, time
 
@@ -467,6 +468,140 @@ class PlacementTests(DayPlanTestBase):
         self.assertEqual(item.timezone, 'Europe/Paris')
 
 
+class ClientIdPlanTests(DayPlanTestBase):
+    def setUp(self):
+        super().setUp()
+        self.trip = self.make_trip()
+        convert_collection(self.trip)
+
+    def place_on_day(self, obj, content_type, day_index):
+        return self.client.post(
+            item_url(self.trip),
+            {'content_type': content_type, 'object_id': str(obj.id), 'day_index': day_index},
+            format='json',
+        )
+
+    def test_itinerary_item_id_is_stable_and_replay_does_not_touch_plan(self):
+        museum = self.location('Museum', self.trip)
+        chosen = uuid.uuid4()
+        payload = {
+            'id': str(chosen),
+            'content_type': 'location',
+            'object_id': str(museum.id),
+            'day_index': 2,
+        }
+
+        first = self.client.post(item_url(self.trip), payload, format='json')
+        self.assertEqual(first.status_code, 201, first.content)
+        self.assertEqual(first.json()['id'], str(chosen))
+        self.trip.refresh_from_db()
+        revision = self.trip.updated_at
+
+        replay = self.client.post(item_url(self.trip), payload, format='json')
+        self.assertEqual(replay.status_code, 200, replay.content)
+        self.assertEqual(replay.json()['id'], str(chosen))
+        self.assertEqual(CollectionItineraryItem.objects.filter(collection=self.trip, pk=chosen).count(), 1)
+        self.trip.refresh_from_db()
+        self.assertEqual(self.trip.updated_at, revision)
+
+    def test_itinerary_item_id_cannot_be_reused_in_another_collection(self):
+        museum = self.location('Museum', self.trip)
+        chosen = uuid.uuid4()
+        payload = {
+            'id': str(chosen),
+            'content_type': 'location',
+            'object_id': str(museum.id),
+            'day_index': 2,
+        }
+        created = self.client.post(item_url(self.trip), payload, format='json')
+        self.assertEqual(created.status_code, 201, created.content)
+
+        other = self.make_trip()
+        convert_collection(other)
+        refused = self.client.post(item_url(other), payload, format='json')
+        self.assertEqual(refused.status_code, 409, refused.content)
+        self.assertEqual(refused.json()['code'], 'conflict')
+        self.assertFalse(CollectionItineraryItem.objects.filter(collection=other, pk=chosen).exists())
+
+    def test_day_insert_and_duplicate_keep_client_ids_on_replay(self):
+        insert_id = uuid.uuid4()
+        insert_url = f'/api/collections/{self.trip.id}/days/'
+        first_insert = self.client.post(insert_url, {'id': str(insert_id)}, format='json')
+        self.assertEqual(first_insert.status_code, 201, first_insert.content)
+        self.assertEqual(first_insert.json()['day'], str(insert_id))
+        self.trip.refresh_from_db()
+        insert_revision = self.trip.updated_at
+
+        replay_insert = self.client.post(insert_url, {'id': str(insert_id)}, format='json')
+        self.assertEqual(replay_insert.status_code, 200, replay_insert.content)
+        self.assertEqual(replay_insert.json()['day'], str(insert_id))
+        self.assertEqual(self.trip.itinerary_days.filter(pk=insert_id).count(), 1)
+        self.trip.refresh_from_db()
+        self.assertEqual(self.trip.updated_at, insert_revision)
+
+        duplicate_id = uuid.uuid4()
+        source = self.day(self.trip, 1)
+        duplicate_url = f'/api/collections/{self.trip.id}/days/{source.id}/duplicate/'
+        first_duplicate = self.client.post(duplicate_url, {'id': str(duplicate_id)}, format='json')
+        self.assertEqual(first_duplicate.status_code, 201, first_duplicate.content)
+        self.assertEqual(first_duplicate.json()['day'], str(duplicate_id))
+        day_count = self.trip.itinerary_days.filter(index__isnull=False).count()
+
+        replay_duplicate = self.client.post(duplicate_url, {'id': str(duplicate_id)}, format='json')
+        self.assertEqual(replay_duplicate.status_code, 200, replay_duplicate.content)
+        self.assertEqual(replay_duplicate.json()['day'], str(duplicate_id))
+        self.assertEqual(self.trip.itinerary_days.filter(index__isnull=False).count(), day_count)
+
+    def test_duplicate_assigns_stable_ids_to_note_and_checklist_copies(self):
+        note = Note.objects.create(user=self.user, name='Packing', collection=self.trip)
+        checklist = Checklist.objects.create(user=self.user, name='Gear', collection=self.trip)
+        note_item = self.place_on_day(note, 'note', 1).json()['id']
+        checklist_item = self.place_on_day(checklist, 'checklist', 1).json()['id']
+        duplicate_id = uuid.uuid4()
+        note_copy_id = uuid.uuid4()
+        checklist_copy_id = uuid.uuid4()
+        source = self.day(self.trip, 1)
+        duplicate_url = f'/api/collections/{self.trip.id}/days/{source.id}/duplicate/'
+        payload = {
+            'id': str(duplicate_id),
+            'items': [
+                {'source_id': note_item, 'id': str(note_copy_id)},
+                {'source_id': checklist_item, 'id': str(checklist_copy_id)},
+            ],
+        }
+
+        first = self.client.post(duplicate_url, payload, format='json')
+        self.assertEqual(first.status_code, 201, first.content)
+        copied = CollectionItineraryItem.objects.filter(collection=self.trip, day_id=duplicate_id)
+        self.assertSetEqual({str(item.id) for item in copied}, {str(note_copy_id), str(checklist_copy_id)})
+
+        replay = self.client.post(duplicate_url, payload, format='json')
+        self.assertEqual(replay.status_code, 200, replay.content)
+        self.assertEqual(
+            CollectionItineraryItem.objects.filter(collection=self.trip, day_id=duplicate_id).count(), 2
+        )
+
+    def test_duplicate_rejects_a_mapping_from_another_day(self):
+        note = Note.objects.create(user=self.user, name='Packing', collection=self.trip)
+        source_item_id = self.place_on_day(note, 'note', 2).json()['id']
+        source = self.day(self.trip, 1)
+        duplicate_id = uuid.uuid4()
+        target_id = uuid.uuid4()
+        response = self.client.post(
+            f'/api/collections/{self.trip.id}/days/{source.id}/duplicate/',
+            {
+                'id': str(duplicate_id),
+                'items': [{'source_id': source_item_id, 'id': str(target_id)}],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(response.json()['code'], 'invalid')
+        self.assertFalse(CollectionItineraryDay.objects.filter(pk=duplicate_id).exists())
+        self.assertFalse(CollectionItineraryItem.objects.filter(pk=target_id).exists())
+
+
 class DayActionTests(DayPlanTestBase):
     def setUp(self):
         super().setUp()
@@ -726,3 +861,67 @@ class DayPlanBackupTests(DayPlanTestBase):
         self.assertEqual(len(self.days(long_trip)), 365)
         self.assertEqual(long_trip.end_date, date(2026, 12, 31))
         self.assertEqual(Collection.objects.get(user=self.user, name='Box').itinerary_days.count(), 0)
+
+
+class PlanRevisionTests(DayPlanTestBase):
+    def test_structural_writes_reject_an_old_plan_revision(self):
+        trip = self.make_trip()
+        convert_collection(trip)
+        url = f'/api/collections/{trip.id}'
+
+        read = self.client.get(f'{url}/itinerary/')
+        self.assertEqual(read.status_code, 200, read.content)
+        stale_etag = read['ETag']
+        self.assertEqual(read['X-AdventureLog-Plan-ETag'], stale_etag)
+
+        changed = self.client.post(
+            f'{url}/days/', {'name': 'Added'}, format='json', HTTP_IF_MATCH=stale_etag
+        )
+        self.assertEqual(changed.status_code, 201, changed.content)
+        self.assertNotEqual(changed['ETag'], stale_etag)
+        self.assertEqual(changed['X-AdventureLog-Plan-ETag'], changed['ETag'])
+        day_count = trip.itinerary_days.filter(index__isnull=False).count()
+
+        refused = self.client.post(
+            f'{url}/days/', {'name': 'Stale'}, format='json', HTTP_IF_MATCH=stale_etag
+        )
+        self.assertEqual(refused.status_code, 412, refused.content)
+        self.assertEqual(refused.json()['code'], 'precondition_failed')
+        self.assertEqual(trip.itinerary_days.filter(index__isnull=False).count(), day_count)
+
+    def test_record_edits_accept_the_current_complete_plan_revision(self):
+        trip = self.make_trip()
+        convert_collection(trip)
+        day = self.day(trip, 1)
+        location = self.location('Museum', trip)
+        item = CollectionItineraryItem.objects.create(
+            collection=trip,
+            content_type=ct(Location),
+            object_id=location.id,
+            day=day,
+            date=day.date,
+            order=0,
+        )
+
+        plan = self.client.get(f'/api/collections/{trip.id}/itinerary/')
+        self.assertEqual(plan.status_code, 200, plan.content)
+        renamed_day = self.client.patch(
+            f'/api/collections/{trip.id}/days/{day.id}/',
+            {'name': 'Arrival'},
+            format='json',
+            HTTP_IF_MATCH=plan['ETag'],
+        )
+        self.assertEqual(renamed_day.status_code, 200, renamed_day.content)
+        self.assertIn('X-AdventureLog-Plan-ETag', renamed_day)
+
+        plan = self.client.get(f'/api/collections/{trip.id}/itinerary/')
+        patched_item = self.client.patch(
+            f'/api/collections/{trip.id}/itinerary-items/{item.id}/',
+            {'is_optional': True},
+            format='json',
+            HTTP_IF_MATCH=plan['ETag'],
+        )
+        self.assertEqual(patched_item.status_code, 200, patched_item.content)
+        self.assertIn('X-AdventureLog-Plan-ETag', patched_item)
+        item.refresh_from_db()
+        self.assertTrue(item.is_optional)

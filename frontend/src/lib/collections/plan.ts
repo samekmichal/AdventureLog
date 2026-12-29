@@ -1,6 +1,8 @@
 import { DateTime } from 'luxon';
 import { apiErrorMessage } from '#lib/api/index.js';
 import { defaultTimezone } from '#lib/dateUtils.js';
+import { etagForUpdatedAt } from '#lib/offlineCollections.js';
+import { offlineJsonRequest, type OfflineMutationOptions } from '#lib/offlineMutations.js';
 import type {
 	Checklist,
 	Collection,
@@ -358,13 +360,102 @@ export type PlanResponse<T = any> = {
 	ok: boolean;
 	status: number;
 	data: T & PlanError;
+	queued?: boolean;
+	operationId?: string;
+	localId?: string | null;
+	/** Complete-plan revision returned by the server for the collection mutation. */
+	etag?: string | null;
 };
+
+const planEtags = new Map<string, string>();
+const collectionPath =
+	/\/api\/collections\/([^/?]+)|\/api\/locations\/[^/?]+\/collections\/([^/?]+)/;
+
+/** Return the most recent complete-plan ETag seen for this collection. */
+export function planEtagForCollection(
+	collectionId: string,
+	updatedAt?: string | null
+): string | null {
+	const remembered = planEtags.get(String(collectionId));
+	const fromData = etagForUpdatedAt(updatedAt);
+	if (!remembered) return fromData;
+	if (!fromData) return remembered;
+	const rememberedValue = /^"(\d+)"$/.exec(remembered)?.[1];
+	const dataValue = /^"(\d+)"$/.exec(fromData)?.[1];
+	if (rememberedValue && dataValue) {
+		return BigInt(dataValue) > BigInt(rememberedValue) ? fromData : remembered;
+	}
+	return remembered;
+}
+
+/** Remember a plan revision returned by an outbox replay. */
+export function rememberPlanEtag(
+	collectionId: string | number,
+	etag: string | null | undefined
+): void {
+	if (!etag) return;
+	const id = String(collectionId);
+	const current = planEtags.get(id);
+	const currentValue = current ? /^"(\d+)"$/.exec(current)?.[1] : null;
+	const incomingValue = /^"(\d+)"$/.exec(etag)?.[1];
+	if (
+		!current ||
+		!currentValue ||
+		!incomingValue ||
+		BigInt(incomingValue) >= BigInt(currentValue)
+	) {
+		planEtags.set(id, etag);
+	}
+}
+
+/** Remember a complete-plan revision returned by any collection-scoped mutation. */
+export function capturePlanEtag(
+	url: string,
+	response: Response,
+	knownCollectionId?: string | number | null
+): string | null {
+	const itemVisitAction = /\/itinerary-items\/[^/]+\/log-visit\/?(?:\?|$)/.test(url);
+	// Item log-visit historically returns the visit/item ETag, not the complete-plan revision.
+	// The backend can disambiguate it with this explicit header once all plan actions emit one.
+	const etag =
+		response.headers.get('X-AdventureLog-Plan-ETag') ??
+		(itemVisitAction ? null : response.headers.get('ETag'));
+	const match = url.match(collectionPath);
+	const collectionId =
+		knownCollectionId == null ? (match?.[1] ?? match?.[2]) : String(knownCollectionId);
+	if (etag && collectionId) rememberPlanEtag(collectionId, etag);
+	return etag;
+}
 
 export async function planRequest<T = any>(
 	url: string,
 	method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
-	body?: unknown
+	body?: unknown,
+	options: OfflineMutationOptions = {}
 ): Promise<PlanResponse<T>> {
+	if (method !== 'GET') {
+		const result = await offlineJsonRequest<T>(url, method, body, { ...options, planWrite: true });
+		const etag = capturePlanEtag(url, result.response);
+		if (result.queued) {
+			return {
+				ok: true,
+				status: result.response.status,
+				data: null as unknown as T & PlanError,
+				queued: true,
+				operationId: result.operationId,
+				localId: result.localId,
+				etag
+			};
+		}
+		return {
+			ok: result.response.ok,
+			status: result.response.status,
+			data: result.data as T & PlanError,
+			operationId: result.operationId,
+			localId: result.localId,
+			etag
+		};
+	}
 	const res = await fetch(url, {
 		method,
 		headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -374,7 +465,7 @@ export async function planRequest<T = any>(
 	if (res.status !== 204) {
 		data = await res.json().catch(() => null);
 	}
-	return { ok: res.ok, status: res.status, data };
+	return { ok: res.ok, status: res.status, data, etag: capturePlanEtag(url, res) };
 }
 
 /** The message to show for a failed plan request. */

@@ -32,6 +32,7 @@
 	import { DateTime } from 'luxon';
 	import { isAllDayEntry } from '#lib';
 	import { addToast } from '#lib/toasts.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	const dispatch = createEventDispatcher();
 
@@ -356,40 +357,45 @@
 					delete payload.collection;
 				}
 
-				let res = await fetch(`/api/lodgings/${persistedId}`, {
-					method: 'PATCH',
-					headers: {
-						'Content-Type': 'application/json'
-					},
-					body: JSON.stringify(payload)
+				const result = await offlineJsonRequest(`/api/lodgings/${persistedId}`, 'PATCH', payload, {
+					accountKey: user?.uuid,
+					collectionId,
+					entityType: 'lodging',
+					localId: String(persistedId),
+					mutation: 'update',
+					pendingData: { ...(lodgingToEdit ?? {}), ...payload, id: persistedId }
 				});
 
-				if (!res.ok) {
-					const errorData = await res.json().catch(() => null);
-					const errorMsg = apiErrorMessage(errorData, `Server error (${res.status})`);
+				if (!result.response.ok) {
+					const errorData = result.data;
+					const errorMsg = apiErrorMessage(errorData, `Server error (${result.response.status})`);
 					addToast('error', errorMsg);
 					return;
 				}
 
-				let updatedLocation = await res.json();
+				let updatedLocation = result.queued
+					? { ...(lodgingToEdit ?? {}), ...payload, id: persistedId, offline_pending: true }
+					: result.data;
 				lodging = updatedLocation;
 			} else {
-				let res = await fetch(`/api/lodgings/`, {
-					method: 'POST',
-					headers: {
-						'Content-Type': 'application/json'
-					},
-					body: JSON.stringify(payload)
+				const result = await offlineJsonRequest(`/api/lodgings/`, 'POST', payload, {
+					accountKey: user?.uuid,
+					collectionId,
+					entityType: 'lodging',
+					mutation: 'create',
+					pendingData: payload
 				});
 
-				if (!res.ok) {
-					const errorData = await res.json().catch(() => null);
-					const errorMsg = apiErrorMessage(errorData, `Server error (${res.status})`);
+				if (!result.response.ok) {
+					const errorData = result.data;
+					const errorMsg = apiErrorMessage(errorData, `Server error (${result.response.status})`);
 					addToast('error', errorMsg);
 					return;
 				}
 
-				let newLodging = await res.json();
+				let newLodging = result.queued
+					? { ...payload, id: result.localId, offline_pending: true }
+					: result.data;
 				lodging = newLodging;
 			}
 

@@ -43,6 +43,8 @@ describe('authHook', () => {
 		expect(event.locals.user).toBeNull();
 		expect(fetchSpy).not.toHaveBeenCalled();
 		expect(resolve).toHaveBeenCalledOnce();
+		const response = await resolve.mock.results[0].value;
+		expect(response.headers.get('X-AdventureLog-Session-State')).toBe('anonymous');
 	});
 
 	it.each(['/api/locations/', '/immich/abc'])(
@@ -55,9 +57,11 @@ describe('authHook', () => {
 				fetch: fetchSpy
 			});
 
-			await run(authHook, event, mockResolve());
+			const resolve = mockResolve();
+			const response = await run(authHook, event, resolve);
 
 			expect(fetchSpy).not.toHaveBeenCalled();
+			expect(response.headers.get('X-AdventureLog-Session-State')).toBeNull();
 		}
 	);
 
@@ -92,6 +96,47 @@ describe('authHook', () => {
 			pendingInviteCount: 2,
 			unreadCommentCount: 5
 		});
+	});
+
+	it('returns the authenticated account header on SSR responses', async () => {
+		const resolve = mockResolve();
+		const { event } = mockRequestEvent({
+			cookies: { sessionid: 'abc' },
+			fetch: vi.fn().mockResolvedValue(jsonResponse({ user: { uuid: 'u1', pk: 7 } }))
+		});
+
+		const response = await run(authHook, event, resolve);
+
+		expect(response.headers.get('X-AdventureLog-Session-State')).toBe('authenticated');
+		expect(response.headers.get('X-AdventureLog-Authenticated-Account')).toBe('u1');
+	});
+
+	it('marks transient account failures as unavailable without clearing the session', async () => {
+		const resolve = mockResolve();
+		const { event } = mockRequestEvent({
+			cookies: { sessionid: 'keepme' },
+			fetch: vi.fn().mockResolvedValue(new Response('{}', { status: 503 }))
+		});
+
+		const response = await run(authHook, event, resolve);
+
+		expect(response.headers.get('X-AdventureLog-Session-State')).toBe('unavailable');
+		expect(response.headers.get('X-AdventureLog-Backend-Unavailable')).toBe('1');
+	});
+
+	it('rejects an SSR request that names another authenticated account', async () => {
+		const resolve = mockResolve();
+		const { event } = mockRequestEvent({
+			cookies: { sessionid: 'abc' },
+			headers: { 'X-AdventureLog-Account-Key': 'other-account' },
+			fetch: vi.fn().mockResolvedValue(jsonResponse({ user: { uuid: 'u1', pk: 7 } }))
+		});
+
+		const response = await run(authHook, event, resolve);
+
+		expect(response.status).toBe(409);
+		expect(response.headers.get('X-AdventureLog-Authenticated-Account')).toBe('u1');
+		expect(resolve).not.toHaveBeenCalled();
 	});
 
 	it('defaults to full access when the backend omits the flags', async () => {

@@ -16,6 +16,7 @@
 	import Menu from '~icons/mdi/menu';
 	import Avatar from './Avatar.svelte';
 	import CommentInbox from './CommentInbox.svelte';
+	import OfflineStatus from './OfflineStatus.svelte';
 	import { page } from '$app/state';
 	import { t, locale, locales } from 'svelte-i18n';
 	import { themes } from '#lib';
@@ -305,6 +306,8 @@
 	</div>
 
 	<div class="navbar-end gap-3">
+		<OfflineStatus user={data.user} />
+
 		<!-- Desktop Search -->
 		{#if showFullNav}
 			<button

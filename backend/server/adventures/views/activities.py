@@ -8,7 +8,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from adventures.access.audience import can_edit, member_collections_q
-from adventures.models import Activity, CollectionItineraryItem
+from adventures.models import Activity, Collection, CollectionItineraryItem
 from adventures.permissions import IsOwnerOrSharedWithFullAccess
 from adventures.serializers import (
     ActivityAnalysisSerializer,
@@ -16,6 +16,7 @@ from adventures.serializers import (
     ActivitySerializer,
     CollectionItineraryItemSerializer,
     VisitSerializer,
+    plan_state,
 )
 from adventures.serializers.day_plan import DayDateField
 from adventures.services.activities import analyze_track, prepare_activity_file, read_track, track_to_gpx
@@ -25,6 +26,7 @@ from adventures.utils.geojson import gpx_bytes_to_geojson
 from adventures.services.media_quota import ensure_media_storage_available, get_uploaded_file_size
 from core.exceptions import APIError
 from core.serializers import validated
+from core.sync import ConditionalWritesMixin, ClientIdsMixin, etag_for, if_match_allows, set_plan_etag, touch_plan_revision
 
 
 def delete_replaced_gpx(gpx_file):
@@ -64,7 +66,7 @@ _QUOTA = OpenApiResponse(description="The GPX file would exceed the owner's medi
         responses={200: ActivitySerializer, 413: _QUOTA},
     ),
 )
-class ActivityViewSet(viewsets.ModelViewSet):
+class ActivityViewSet(ConditionalWritesMixin, ClientIdsMixin, viewsets.ModelViewSet):
     """
     Activities: a hike, run, ride or other recorded outing, with distances, times and an optional GPX track.
 
@@ -260,6 +262,7 @@ class ActivityViewSet(viewsets.ModelViewSet):
         },
     )
     @action(detail=True, methods=['post'], url_path='log-visit')
+    @transaction.atomic
     def log_visit(self, request, pk=None):
         """
         Log a day activity as a visit
@@ -268,6 +271,28 @@ class ActivityViewSet(viewsets.ModelViewSet):
         the visit when needed). The day activity stays on the day.
         """
         activity = self.get_object()
+        collection = activity_collection(activity)
+        if collection is not None:
+            # Day logging locks the collection before activities.  Keep this
+            # endpoint in the same order before taking the activity lock.
+            collection = Collection.objects.select_for_update().get(pk=collection.pk)
+            plan_header = request.headers.get('If-Match')
+            if plan_header is not None:
+                collection.refresh_from_db(fields=['updated_at'])
+                if not if_match_allows(plan_header, etag_for(collection)):
+                    raise APIError(
+                        'This itinerary has changed since you last read it.',
+                        code='precondition_failed',
+                        status=status.HTTP_412_PRECONDITION_FAILED,
+                        current=plan_state(collection, self.get_serializer_context()),
+                    )
+        # A retry with a different operation id must not create a second copy
+        # while the first promotion is still committing.
+        activity = Activity.objects.select_for_update(of=('self',)).select_related(
+            'day', 'promoted_activity__visit'
+        ).get(
+            pk=activity.pk
+        )
         if not can_edit(request, activity_collection(activity)):
             raise PermissionDenied("You do not have permission to log this activity.")
         params = validated(ActivityLogVisitSerializer, request.data)
@@ -278,6 +303,10 @@ class ActivityViewSet(viewsets.ModelViewSet):
                 raise DayPlanError('That stop is not on this day.')
         visit, _copy, created = promote_day_activity(activity, placement=placement, visit_date=params.get('date'))
         activity.refresh_from_db()
+        if collection is not None and created:
+            collection = touch_plan_revision(collection)
+        elif collection is not None:
+            collection.refresh_from_db(fields=['updated_at'])
         placement = activity.promoted_activity and CollectionItineraryItem.objects.filter(
             logged_visit=visit, object_id=visit.location_id
         ).select_related('day', 'content_type').order_by('-updated_at').first()
@@ -288,4 +317,7 @@ class ActivityViewSet(viewsets.ModelViewSet):
         }
         if placement is not None:
             body['item'] = CollectionItineraryItemSerializer(placement, context=self.get_serializer_context()).data
-        return Response(body, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        response = Response(body, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        if collection is not None:
+            set_plan_etag(response, collection, refresh=False)
+        return response

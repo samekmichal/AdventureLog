@@ -31,6 +31,8 @@
 	// @ts-ignore
 	import { DateTime } from 'luxon';
 	import { isAllDayEntry } from '#lib';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
+	import { addToast } from '#lib/toasts.js';
 
 	const dispatch = createEventDispatcher();
 
@@ -445,24 +447,47 @@
 				delete payload.collection;
 			}
 
-			let res = await fetch(`/api/transportations/${transportationToEdit.id}`, {
-				method: 'PATCH',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify(payload)
-			});
-			let updatedLocation = await res.json();
+			const result = await offlineJsonRequest(
+				`/api/transportations/${transportationToEdit.id}`,
+				'PATCH',
+				payload,
+				{
+					accountKey: currentUser?.uuid,
+					collectionId,
+					entityType: 'transportation',
+					localId: String(transportationToEdit.id),
+					mutation: 'update',
+					pendingData: { ...transportationToEdit, ...payload, id: transportationToEdit.id }
+				}
+			);
+			if (!result.response.ok) {
+				addToast('error', `Server error (${result.response.status})`);
+				return;
+			}
+			let updatedLocation = result.queued
+				? {
+						...transportationToEdit,
+						...payload,
+						id: transportationToEdit.id,
+						offline_pending: true
+					}
+				: result.data;
 			transportation = updatedLocation;
 		} else {
-			let res = await fetch(`/api/transportations`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body: JSON.stringify(payload)
+			const result = await offlineJsonRequest('/api/transportations', 'POST', payload, {
+				accountKey: currentUser?.uuid,
+				collectionId,
+				entityType: 'transportation',
+				mutation: 'create',
+				pendingData: payload
 			});
-			let newTransportation = await res.json();
+			if (!result.response.ok) {
+				addToast('error', `Server error (${result.response.status})`);
+				return;
+			}
+			let newTransportation = result.queued
+				? { ...payload, id: result.localId, offline_pending: true }
+				: result.data;
 			transportation = newTransportation;
 		}
 

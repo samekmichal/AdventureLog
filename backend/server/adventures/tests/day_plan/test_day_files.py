@@ -176,7 +176,14 @@ class DayFileTests(APITestCase):
             user=self.owner, day=self.day3, name='Day 3 hike', sport_type='Hike', gpx_file='activities/copy-me.gpx',
             average_heart_rate=131.0, max_heart_rate=166.0,
         )
-        response = self.client.post(f'/api/activities/{activity.id}/log-visit/', {}, format='json')
+        plan = self.client.get(f'/api/collections/{self.trip.id}/itinerary/')
+        self.assertEqual(plan.status_code, 200, plan.content)
+        response = self.client.post(
+            f'/api/activities/{activity.id}/log-visit/',
+            {},
+            format='json',
+            HTTP_IF_MATCH=plan['X-AdventureLog-Plan-ETag'],
+        )
         self.assertEqual(response.status_code, 201, response.content)
         activity.refresh_from_db()
         self.assertIsNone(activity.visit_id)
@@ -194,6 +201,31 @@ class DayFileTests(APITestCase):
         again = self.client.post(f'/api/activities/{activity.id}/log-visit/', {}, format='json')
         self.assertEqual(again.status_code, 200, again.content)
         self.assertEqual(Activity.objects.filter(visit__location=self.shelter).count(), 2)
+
+    def test_log_visit_rejects_a_stale_plan_revision_before_promotion(self):
+        activity = Activity.objects.create(user=self.owner, day=self.day3, name='Stale plan activity')
+        plan = self.client.get(f'/api/collections/{self.trip.id}/itinerary/')
+        self.assertEqual(plan.status_code, 200, plan.content)
+        stale_plan_etag = plan['X-AdventureLog-Plan-ETag']
+
+        changed = self.client.patch(
+            f'/api/collections/{self.trip.id}/days/{self.day3.id}/',
+            {'name': 'Changed first'},
+            format='json',
+        )
+        self.assertEqual(changed.status_code, 200, changed.content)
+        self.assertNotEqual(changed['X-AdventureLog-Plan-ETag'], stale_plan_etag)
+
+        refused = self.client.post(
+            f'/api/activities/{activity.id}/log-visit/',
+            {},
+            format='json',
+            HTTP_IF_MATCH=stale_plan_etag,
+        )
+        self.assertEqual(refused.status_code, 412, refused.content)
+        self.assertEqual(refused.json()['code'], 'precondition_failed')
+        activity.refresh_from_db()
+        self.assertIsNone(activity.promoted_activity_id)
 
     def test_several_stops_ask_which_one_and_location_log_does_not_move_the_day_file(self):
         town = Location.objects.create(user=self.owner, name='Town')

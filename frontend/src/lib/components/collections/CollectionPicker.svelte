@@ -18,11 +18,15 @@
 	interface Props {
 		locationId: string;
 		locationName?: string;
-		onchange?: (collectionIds: string[]) => void;
+		accountKey?: string | null;
+		onchange?: (
+			collectionIds: string[],
+			changed?: { collectionId: string; linked: boolean }
+		) => void;
 		onclose: () => void;
 	}
 
-	let { locationId, locationName = '', onchange, onclose }: Props = $props();
+	let { locationId, locationName = '', accountKey = null, onchange, onclose }: Props = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	let rows: CollectionMembership[] = $state([]);
@@ -69,8 +73,11 @@
 		return () => clearTimeout(search);
 	});
 
-	function emit() {
-		onchange?.(rows.filter((r) => r.is_linked).map((r) => r.id));
+	function emit(changed?: { collectionId: string; linked: boolean }) {
+		onchange?.(
+			rows.filter((r) => r.is_linked).map((r) => r.id),
+			changed
+		);
 	}
 
 	async function toggle(row: CollectionMembership) {
@@ -85,24 +92,32 @@
 		busy[row.id] = true;
 		const wasPlacements = row.placements;
 		if (unlinking) {
-			const removed = await unlinkLocationFromCollection(locationId, row.id);
-			if (removed === null) {
+			const result = await unlinkLocationFromCollection(locationId, row.id, {
+				accountKey,
+				collectionId: row.id,
+				pendingData: { location_id: locationId, collection_id: row.id, linked: false }
+			});
+			if (!result.ok) {
 				addToast('error', $t('adventures.collection_remove_location_error'));
 			} else {
 				row.is_linked = false;
 				row.placements = [];
 				addToast('info', $t('adventures.collection_remove_location_success'));
-				emit();
+				emit({ collectionId: row.id, linked: false });
 			}
 		} else {
-			const ok = await linkLocationToCollection(locationId, row.id);
-			if (!ok) {
+			const result = await linkLocationToCollection(locationId, row.id, {
+				accountKey,
+				collectionId: row.id,
+				pendingData: { location_id: locationId, collection_id: row.id, linked: true }
+			});
+			if (!result.ok) {
 				addToast('error', $t('adventures.collection_link_location_error'));
 				row.placements = wasPlacements;
 			} else {
 				row.is_linked = true;
 				addToast('info', $t('adventures.collection_link_location_success'));
-				emit();
+				emit({ collectionId: row.id, linked: true });
 			}
 		}
 		busy[row.id] = false;

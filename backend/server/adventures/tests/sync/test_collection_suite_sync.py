@@ -4,7 +4,7 @@ import uuid
 
 from rest_framework.test import APITestCase
 
-from adventures.models import Collection, Lodging, Transportation
+from adventures.models import Activity, Collection, Lodging, Trail, Transportation
 from core.testing import make_user
 
 
@@ -58,3 +58,29 @@ class CollectionSuiteSyncTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.content)
         trip.refresh_from_db()
         self.assertEqual(trip.name, 'Norway 2')
+
+    def test_activity_and_trail_retries_keep_the_client_chosen_id(self):
+        trip = Collection.objects.create(user=self.user, name='Norway')
+        activity_id, trail_id = str(uuid.uuid4()), str(uuid.uuid4())
+
+        activity = self.post(
+            '/api/activities/', {'id': activity_id, 'name': 'Walk', 'collection': str(trip.id)}
+        )
+        activity_retry = self.post(
+            '/api/activities/', {'id': activity_id, 'name': 'Walk', 'collection': str(trip.id)}
+        )
+        trail = self.post(
+            '/api/trails/', {'id': trail_id, 'name': 'Ridge', 'link': 'https://example.com/ridge', 'collection': str(trip.id)}
+        )
+        trail_retry = self.post(
+            '/api/trails/', {'id': trail_id, 'name': 'Ridge', 'link': 'https://example.com/ridge', 'collection': str(trip.id)}
+        )
+
+        self.assertEqual(activity.status_code, 201, activity.content)
+        self.assertEqual(activity_retry.status_code, 200, activity_retry.content)
+        self.assertEqual(activity.json()['id'], activity_id)
+        self.assertEqual(Activity.objects.filter(pk=activity_id).count(), 1)
+        self.assertEqual(trail.status_code, 201, trail.content)
+        self.assertEqual(trail_retry.status_code, 200, trail_retry.content)
+        self.assertEqual(trail.json()['id'], trail_id)
+        self.assertEqual(Trail.objects.filter(pk=trail_id).count(), 1)

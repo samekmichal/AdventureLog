@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import type { Location, Collection, User, SlimCollection, ContentImage } from '#lib/types.js';
 	import { addToast } from '#lib/toasts.js';
+	import { createUuid } from '#lib/uuid.js';
 	import { t } from 'svelte-i18n';
 	import { jobErrorMessage, runExport } from '#lib/jobs.js';
 	import { copyToClipboard } from '#lib/index.js';
@@ -41,6 +42,12 @@
 	import UserAvatar from '../UserAvatar.svelte';
 	import CardActionsMenu from './parts/CardActionsMenu.svelte';
 	import CardVisibility from './parts/CardVisibility.svelte';
+	import {
+		discardPendingCollection,
+		removePendingCollection,
+		savePendingCollection
+	} from '#lib/offlineCollections.js';
+	import { planEtagForCollection } from '#lib/collections/plan.js';
 
 	const dispatch = createEventDispatcher();
 
@@ -114,10 +121,13 @@
 	}
 
 	async function archiveCollection(is_archived: boolean) {
+		const etag = planEtagForCollection(String(collection.id), collection.updated_at);
 		let res = await fetch(`/api/collections/${collection.id}/`, {
 			method: 'PATCH',
 			headers: {
-				'Content-Type': 'application/json'
+				'Content-Type': 'application/json',
+				...(user?.uuid ? { 'X-AdventureLog-Account-Key': String(user.uuid) } : {}),
+				...(etag ? { 'If-Match': etag } : {})
 			},
 			body: JSON.stringify({ is_archived: is_archived })
 		});
@@ -169,15 +179,41 @@
 	);
 
 	async function deleteCollection() {
+		const operationId = createUuid();
+		if (user?.uuid) {
+			await savePendingCollection(user.uuid, operationId, collection as Record<string, any>, true);
+		}
+		const etag = planEtagForCollection(String(collection.id), collection.updated_at);
 		let res = await fetch(`/api/collections/${collection.id}`, {
-			method: 'DELETE'
+			method: 'DELETE',
+			headers: {
+				'X-AdventureLog-Offline-Operation': operationId,
+				'X-AdventureLog-Local-Id': String(collection.id),
+				...(user?.uuid ? { 'X-AdventureLog-Account-Key': String(user.uuid) } : {}),
+				...(etag ? { 'If-Match': etag } : {})
+			}
 		});
+		let result: any = null;
+		try {
+			result = await res.clone().json();
+		} catch {
+			// DELETE normally has no response body.
+		}
+		if (user?.uuid && (!res.ok || !result?.queued || result.discarded_local)) {
+			await removePendingCollection(user.uuid, String(collection.id));
+		}
 		if (res.ok) {
 			addToast('info', $t('adventures.delete_collection_success'));
 			dispatch('delete', collection.id);
 		} else {
 			console.log('Error deleting collection');
 		}
+	}
+
+	async function discardOfflineChange() {
+		if (!user?.uuid) return;
+		await discardPendingCollection(user.uuid, String(collection.id));
+		addToast('info', 'The unsynchronized change was discarded.');
 	}
 
 	let isWarningModalOpen: boolean = $state(false);
@@ -229,6 +265,9 @@
 	// Anyone besides the owner, so a solo collection doesn't show a lonely avatar.
 	let sharedWith = $derived(
 		(collection.collaborators ?? []).length > 1 ? (collection.collaborators ?? []) : []
+	);
+	let offlinePending = $derived(
+		collection.offline_pending === true || collection.id.startsWith('offline-')
 	);
 </script>
 
@@ -307,7 +346,20 @@
 				? 'bg-gradient-to-t from-black/75 via-black/35 to-transparent pt-14 text-white'
 				: 'text-base-content'}"
 		>
-			{#if status}
+			{#if collection.offline_sync_error}
+				<span
+					class="badge badge-sm gap-1 shadow-xs badge-error"
+					title={collection.offline_sync_error}
+				>
+					<ProgressClock class="h-3.5 w-3.5" />
+					Sync needs attention
+				</span>
+			{:else if offlinePending}
+				<span class="badge badge-sm gap-1 shadow-xs bg-warning/20 text-warning-content">
+					<ProgressClock class="h-3.5 w-3.5" />
+					Waiting to sync
+				</span>
+			{:else if status}
 				{@const StatusIcon = status.icon}
 				<span class="badge badge-sm gap-1 shadow-xs {status.tone}">
 					<StatusIcon class="h-3.5 w-3.5" />
@@ -315,7 +367,8 @@
 				</span>
 			{/if}
 			<a
-				href="/collections/{collection.id}"
+				href={offlinePending ? '#' : '/collections/' + collection.id}
+				aria-disabled={offlinePending}
 				class="pointer-events-auto line-clamp-2 text-lg font-semibold leading-snug hover:underline"
 			>
 				{collection.name}
@@ -364,6 +417,7 @@
 				<button
 					class="btn btn-ghost btn-square btn-sm"
 					aria-label={$t('adventures.open_details')}
+					disabled={offlinePending}
 					onclick={() => goto(`/collections/${collection.id}`)}
 				>
 					<Launch class="h-5 w-5" />
@@ -374,6 +428,20 @@
 						<CardActionsMenu label={$t('cards.collection_actions')}>
 							{#snippet children({ close })}
 								{#if type != 'viewonly'}
+									{#if collection.offline_sync_error}
+										<li>
+											<button
+												class="text-error"
+												onclick={() => {
+													close();
+													void discardOfflineChange();
+												}}
+											>
+												<TrashCan class="h-4 w-4" />
+												Discard unsynced change
+											</button>
+										</li>
+									{/if}
 									<li>
 										<button
 											onclick={() => {

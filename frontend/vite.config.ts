@@ -24,6 +24,11 @@ export default defineConfig({
 			// Consult https://kit.svelte.dev/docs/integrations#preprocessors
 			// for more information about preprocessors
 			preprocess: vitePreprocess(),
+			// The repository previously kept an unreferenced worker under
+			// src/service-worker/indes.ts. Point SvelteKit at the real entry.
+			files: {
+				serviceWorker: 'src/service-worker.ts'
+			},
 
 			// adapter-auto only supports some environments, see https://kit.svelte.dev/docs/adapter-auto for a list.
 			// If your environment is not supported, or you settled on a specific environment, switch out the adapter.

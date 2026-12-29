@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { CollectionItineraryDay } from '#lib/types.js';
-import { dayLink, initialPlanDay, tripToday } from './plan';
+import {
+	capturePlanEtag,
+	dayLink,
+	initialPlanDay,
+	planEtagForCollection,
+	rememberPlanEtag,
+	tripToday
+} from './plan';
 
 function day(index: number, date: string | null): CollectionItineraryDay {
 	return { id: `d${index}`, index, date } as unknown as CollectionItineraryDay;
@@ -76,5 +83,28 @@ describe('tripToday', () => {
 		const local = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 		expect(tripToday('UTC', now)).toBe(local);
 		expect(tripToday(null, now)).toBe(local);
+	});
+});
+
+describe('plan ETag tracking', () => {
+	it('uses a newer collection timestamp than an older remembered response', () => {
+		const id = 'plan-etag-newer-data';
+		rememberPlanEtag(id, '"1001000"');
+		expect(planEtagForCollection(id, '1970-01-01T00:00:01.002Z')).toBe('"1002000"');
+	});
+
+	it('captures a complete-plan ETag when the response identifies the collection', () => {
+		const id = 'plan-etag-activity-action';
+		const response = new Response(null, {
+			headers: { 'X-AdventureLog-Plan-ETag': '"1003000"' }
+		});
+		expect(capturePlanEtag('/api/activities/abc/log-visit/', response, id)).toBe('"1003000"');
+		expect(planEtagForCollection(id)).toBe('"1003000"');
+	});
+
+	it('does not replace a replayed revision with an older cached collection timestamp', () => {
+		const id = 'plan-etag-replay';
+		rememberPlanEtag(id, '"1004000"');
+		expect(planEtagForCollection(id, '1970-01-01T00:00:01.003Z')).toBe('"1004000"');
 	});
 });

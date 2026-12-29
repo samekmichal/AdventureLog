@@ -20,7 +20,12 @@
 		searchPlaces
 	} from '#lib/map/places.js';
 	import { renderMarkdown } from '#lib/markdown.js';
-	import { errorMessage, indexedDays, planRequest } from '#lib/collections/plan.js';
+	import {
+		errorMessage,
+		indexedDays,
+		planEtagForCollection,
+		planRequest
+	} from '#lib/collections/plan.js';
 	import { findCollectionMatch } from '#lib/recommendations/match.js';
 	import { addToast } from '#lib/toasts.js';
 
@@ -168,10 +173,37 @@
 						object_id: created.id,
 						day_index: dayIndex,
 						is_global: false
+					},
+					{
+						accountKey: user?.uuid,
+						collectionId: collection.id,
+						entityType: 'itinerary',
+						mutation: 'create',
+						clientId: true,
+						ifMatch: planEtagForCollection(collection.id, collection.updated_at)
 					}
 				);
-				if (res.ok) item = res.data;
-				else addToast('error', errorMessage(res.data, $t('itinerary.save_failed')));
+				if (res.ok && !res.queued) item = res.data;
+				else if (res.ok && res.queued) {
+					const day = days.find((entry) => entry.index === dayIndex);
+					item = {
+						id: res.localId ?? res.operationId!,
+						collection: collection.id,
+						content_type: 'location',
+						object_id: created.id,
+						object_name: 'location',
+						day_index: dayIndex,
+						day: day?.id ?? null,
+						date: day?.date ?? null,
+						is_global: false,
+						order: 0,
+						created_at: new Date().toISOString(),
+						updated_at: new Date().toISOString(),
+						start_datetime: null,
+						end_datetime: null,
+						offline_pending: true
+					} as CollectionItineraryItem;
+				} else addToast('error', errorMessage(res.data, $t('itinerary.save_failed')));
 			}
 			addToast('success', $t('collection.place_added', { values: { name: created.name } }));
 			onAdded?.(created, item);

@@ -22,6 +22,9 @@
 		Visit
 	} from '#lib/types.js';
 	import { addToast } from '#lib/toasts.js';
+	import { createUuid } from '#lib/uuid.js';
+	import { savePendingOfflineEntity } from '#lib/offlineCollections.js';
+	import type { OfflineMutationOptions } from '#lib/offlineMutations.js';
 	import { unlinkLocationFromCollection } from '#lib/collection-membership.js';
 	import { dateFormatFromUser, formatDisplayDate } from '#lib/dateFormat.js';
 	import { defaultTimezone } from '#lib/dateUtils.js';
@@ -41,6 +44,7 @@
 		objectsOfType,
 		placementType,
 		planFingerprint,
+		planEtagForCollection,
 		planRequest,
 		spanEndFromRecord,
 		type LogVisitResult,
@@ -466,6 +470,48 @@
 	let refetching = false;
 	let lastFetchAt = Date.now();
 
+	const offlineAccountKey = $derived(
+		user?.uuid ? String(user.uuid) : user?.pk != null ? String(user.pk) : null
+	);
+
+	function offlineOptions(
+		entityType = 'collection-snapshot',
+		mutation: OfflineMutationOptions['mutation'] = 'action',
+		extra: OfflineMutationOptions = {}
+	): OfflineMutationOptions {
+		return {
+			accountKey: offlineAccountKey,
+			collectionId: String(collection.id),
+			entityType,
+			mutation,
+			planWrite: true,
+			ifMatch: planEtagForCollection(
+				String(collection.id),
+				(collection as Collection & { updated_at?: string }).updated_at
+			),
+			...extra
+		};
+	}
+
+	function localSnapshot(): Record<string, any> {
+		return JSON.parse(JSON.stringify(collection)) as Record<string, any>;
+	}
+
+	async function persistPlannerSnapshot(operationId: string, localId: string | null | undefined) {
+		if (!offlineAccountKey) return;
+		await savePendingOfflineEntity(
+			offlineAccountKey,
+			operationId,
+			'collection-snapshot',
+			localSnapshot(),
+			{
+				collectionId: String(collection.id),
+				localId: localId ?? operationId,
+				mutation: 'action'
+			}
+		);
+	}
+
 	async function refetch(announce: boolean) {
 		if (refetching) return;
 		refetching = true;
@@ -491,11 +537,23 @@
 		url: string,
 		method: 'POST' | 'PATCH' | 'DELETE',
 		body?: unknown,
-		quiet = false
+		quiet = false,
+		options: OfflineMutationOptions = {}
 	): Promise<PlanResponse<T>> {
 		saving = true;
 		try {
-			const res = await planRequest<T>(url, method, body);
+			const res = await planRequest<T>(
+				url,
+				method,
+				body,
+				offlineOptions(
+					options.entityType ?? 'collection-snapshot',
+					options.mutation ??
+						(method === 'POST' ? 'create' : method === 'DELETE' ? 'delete' : 'update'),
+					options
+				)
+			);
+			if (res.queued) addToast('info', 'Saved offline. It will sync when the connection returns.');
 			if (res.status === 409) {
 				addToast('warning', $t('itinerary.order_conflict'));
 				await refetch(false);
@@ -513,7 +571,7 @@
 		objectId: string,
 		payload: Partial<PlacementPayload> = {}
 	): Promise<boolean> {
-		const res = await send(`/api/collections/${collection.id}/itinerary-items/`, 'POST', {
+		const requestPayload = {
 			content_type: type,
 			object_id: objectId,
 			day_index: payload.day_index ?? null,
@@ -522,8 +580,46 @@
 			is_optional: payload.is_optional ?? false,
 			start_time: payload.start_time ?? null,
 			end_time: payload.end_time ?? null
-		});
-		if (res.ok) applyItemResponse(res.data);
+		};
+		const res = await send(
+			`/api/collections/${collection.id}/itinerary-items/`,
+			'POST',
+			requestPayload,
+			false,
+			offlineOptions('collection-snapshot', 'create', { clientId: true })
+		);
+		if (res.ok && !res.queued) applyItemResponse(res.data);
+		else if (res.queued) {
+			const day =
+				payload.day_index == null
+					? null
+					: (days.find((entry) => entry.index === payload.day_index) ?? null);
+			const localItem = {
+				id: res.localId ?? res.operationId!,
+				collection: collection.id,
+				content_type: type,
+				object_name: type,
+				object_id: objectId,
+				day_index: payload.day_index ?? null,
+				day: day?.id ?? null,
+				date: day?.date ?? null,
+				is_global: payload.is_global ?? false,
+				span_end_index: payload.span_end_index ?? null,
+				is_optional: payload.is_optional ?? false,
+				start_time: payload.start_time ?? null,
+				end_time: payload.end_time ?? null,
+				order: (collection.itinerary ?? []).filter((item) =>
+					payload.is_global ? item.is_global : item.day_index === payload.day_index
+				).length,
+				updated_at: new Date().toISOString(),
+				created_at: new Date().toISOString(),
+				start_datetime: null,
+				end_datetime: null,
+				offline_pending: true
+			} as CollectionItineraryItem;
+			upsertItems([localItem]);
+			await persistPlannerSnapshot(res.operationId!, res.localId);
+		}
 		return res.ok;
 	}
 
@@ -583,10 +679,32 @@
 		const res = await send<{
 			items: CollectionItineraryItem[];
 			updated_objects: (Lodging | Transportation | null)[];
-		}>(`/api/collections/${collection.id}/itinerary/reorder/`, 'POST', { items: entries });
-		if (res.ok) {
+		}>(
+			`/api/collections/${collection.id}/itinerary/reorder/`,
+			'POST',
+			{ items: entries },
+			false,
+			offlineOptions('collection-snapshot', 'action', { clientId: false })
+		);
+		if (res.ok && !res.queued) {
 			upsertItems(res.data.items);
 			mergeUpdatedObjects(res.data.updated_objects ?? []);
+		} else if (res.queued) {
+			const current = new Map((collection.itinerary ?? []).map((item) => [String(item.id), item]));
+			for (const entry of entries) {
+				const item = current.get(String(entry.id));
+				if (item) {
+					current.set(String(entry.id), {
+						...item,
+						day_index: entry.day_index,
+						is_global: entry.is_global,
+						order: entry.order,
+						offline_pending: true
+					});
+				}
+			}
+			upsertItems([...current.values()]);
+			await persistPlannerSnapshot(res.operationId!, res.localId);
 		} else if (res.status !== 409) {
 			await refetch(false);
 		}
@@ -611,12 +729,39 @@
 			`/api/collections/${collection.id}/itinerary-items/${row.id}/log-visit/`,
 			'POST',
 			date ? { date } : {},
-			true
+			true,
+			offlineOptions('collection-snapshot', 'action', { clientId: false })
 		);
-		if (res.ok) {
+		if (res.ok && !res.queued) {
 			upsertItems([res.data.item]);
 			addVisits([res.data.visit]);
 			addToast('success', $t('itinerary.visit_logged'));
+			return 'ok';
+		}
+		if (res.queued) {
+			const visitDate = date ?? row.item?.date ?? today;
+			const visitId = res.localId ?? res.operationId;
+			const visit = {
+				id: visitId!,
+				location: row.objectId,
+				start_date: `${visitDate}T00:00:00Z`,
+				end_date: `${visitDate}T23:59:59Z`,
+				notes: '',
+				timezone: collection.timezone || 'UTC',
+				activities: [],
+				created_at: new Date().toISOString(),
+				updated_at: new Date().toISOString(),
+				offline_pending: true
+			} as Visit;
+			upsertItems([
+				{
+					...row.item!,
+					logged_visit: visitId,
+					offline_pending: true
+				}
+			]);
+			addVisits([visit]);
+			await persistPlannerSnapshot(res.operationId!, res.localId);
 			return 'ok';
 		}
 		if (res.data?.code === 'date_required') return 'date_required';
@@ -633,7 +778,11 @@
 				is_optional: !row.item.is_optional
 			}
 		);
-		if (res.ok) applyItemResponse(res.data);
+		if (res.ok && !res.queued) applyItemResponse(res.data);
+		else if (res.queued) {
+			upsertItems([{ ...row.item, is_optional: !row.item.is_optional, offline_pending: true }]);
+			await persistPlannerSnapshot(res.operationId!, res.localId);
+		}
 	}
 
 	async function removePlacement(row: PlanRow) {
@@ -641,7 +790,10 @@
 			`/api/collections/${collection.id}/itinerary-items/${row.id}/`,
 			'DELETE'
 		);
-		if (res.ok) removeItem(row.id);
+		if (res.ok) {
+			removeItem(row.id);
+			if (res.queued) await persistPlannerSnapshot(res.operationId!, res.localId);
+		}
 	}
 
 	async function removeFromCollection(row: PlanRow) {
@@ -658,8 +810,20 @@
 		) {
 			return;
 		}
-		const removed = await unlinkLocationFromCollection(row.objectId, collection.id);
-		if (removed === null) {
+		const result = await unlinkLocationFromCollection(row.objectId, collection.id, {
+			accountKey: offlineAccountKey,
+			collectionId: collection.id,
+			ifMatch: planEtagForCollection(
+				String(collection.id),
+				(collection as Collection & { updated_at?: string }).updated_at
+			),
+			pendingData: {
+				location_id: row.objectId,
+				collection_id: collection.id,
+				linked: false
+			}
+		});
+		if (!result.ok) {
 			addToast('error', $t('adventures.collection_remove_location_error'));
 			return;
 		}
@@ -672,6 +836,7 @@
 				(item) => String(item.object_id) !== String(row.objectId)
 			)
 		};
+		if (result.queued) await persistPlannerSnapshot(result.operationId, result.localId);
 		addToast('info', $t('adventures.collection_remove_location_success'));
 	}
 
@@ -709,9 +874,15 @@
 		const res = await send(
 			`/api/collections/${collection.id}/itinerary-items/${item.id}/`,
 			'PATCH',
-			body
+			body,
+			false,
+			offlineOptions('collection-snapshot', 'action', { clientId: false })
 		);
-		if (res.ok) applyItemResponse(res.data);
+		if (res.ok && !res.queued) applyItemResponse(res.data);
+		else if (res.queued) {
+			upsertItems([{ ...item, ...body, offline_pending: true }]);
+			await persistPlannerSnapshot(res.operationId!, res.localId);
+		}
 		return res.ok;
 	}
 
@@ -749,8 +920,247 @@
 
 	async function dayAction(action: string, body: Record<string, unknown>, quiet = false) {
 		const [url, method, payload] = dayActionRequest(action, body);
-		const res = await send<DayPlanState>(url, method, payload, quiet);
-		if (res.ok) applyState(res.data);
+		const createsDay = action === 'days/insert' || action === 'days/duplicate';
+		const duplicateSourceItems =
+			action === 'days/duplicate'
+				? (collection.itinerary ?? []).filter((item) => {
+						const type = placementType(item);
+						return (
+							String(item.day) === String(body.day) &&
+							type !== null &&
+							type !== 'lodging' &&
+							type !== 'transportation'
+						);
+					})
+				: [];
+		const duplicateItemIds = duplicateSourceItems.map((item) => ({
+			source_id: String(item.id),
+			id: createUuid()
+		}));
+		const requestPayload =
+			action === 'days/duplicate' ? { ...(payload ?? {}), items: duplicateItemIds } : payload;
+		const res = await send<DayPlanState>(
+			url,
+			method,
+			requestPayload,
+			quiet,
+			offlineOptions('collection-snapshot', createsDay ? 'create' : 'action', {
+				clientId: createsDay
+			})
+		);
+		if (res.ok && !res.queued) applyState(res.data);
+		else if (res.queued) {
+			const localDayId = res.localId ?? res.operationId;
+			const currentDays = [...(collection.itinerary_days ?? [])].sort(
+				(a, b) => (a.index ?? 0) - (b.index ?? 0)
+			);
+			if (action === 'days/insert') {
+				const requested = Number(body.position);
+				const position = Number.isFinite(requested)
+					? Math.max(1, Math.min(currentDays.length + 1, Math.trunc(requested)))
+					: currentDays.length + 1;
+				const inserted = {
+					id: localDayId!,
+					collection: collection.id,
+					index: position,
+					date: collection.start_date ? addDays(collection.start_date, position - 1) : null,
+					name: null,
+					description: null,
+					updated_at: new Date().toISOString(),
+					created_at: new Date().toISOString(),
+					offline_pending: true
+				} as CollectionItineraryDay;
+				currentDays.splice(position - 1, 0, inserted);
+				collection.itinerary_days = currentDays.map((day, index) => ({
+					...day,
+					index: index + 1,
+					offline_pending: true
+				}));
+				collection.day_count = currentDays.length;
+			} else if (action === 'days/move') {
+				const sourceId = String(body.day ?? '');
+				const source = currentDays.findIndex((day) => String(day.id) === sourceId);
+				const requested = Number(body.position);
+				if (source >= 0 && Number.isFinite(requested)) {
+					const [moved] = currentDays.splice(source, 1);
+					currentDays.splice(
+						Math.max(0, Math.min(currentDays.length, Math.trunc(requested) - 1)),
+						0,
+						moved
+					);
+					collection.itinerary_days = currentDays.map((day, index) => ({
+						...day,
+						index: index + 1,
+						offline_pending: true
+					}));
+				}
+			} else if (action === 'days/duplicate') {
+				const source = currentDays.find((day) => String(day.id) === String(body.day));
+				if (source) {
+					const position = (source.index ?? currentDays.length) + 1;
+					const duplicateDate = collection.start_date
+						? addDays(collection.start_date, position - 1)
+						: null;
+					currentDays.splice(position - 1, 0, {
+						...source,
+						id: localDayId!,
+						index: position,
+						date: duplicateDate,
+						offline_pending: true
+					});
+					const clientIdBySource = new Map(
+						duplicateItemIds.map(({ source_id, id }) => [source_id, id])
+					);
+					const copiedItems = duplicateSourceItems.map((item, order) => ({
+						...item,
+						id: clientIdBySource.get(String(item.id))!,
+						day: localDayId!,
+						day_index: position,
+						date: duplicateDate,
+						order,
+						created_at: new Date().toISOString(),
+						updated_at: new Date().toISOString(),
+						offline_pending: true
+					}));
+					collection.itinerary = [...(collection.itinerary ?? []), ...copiedItems];
+					collection.itinerary_days = currentDays.map((day, index) => ({
+						...day,
+						index: index + 1,
+						offline_pending: true
+					}));
+					collection.day_count = currentDays.length;
+				}
+			} else if (action === 'days/delete') {
+				const removed = currentDays.find((day) => String(day.id) === String(body.day));
+				if (removed) {
+					const destination = body.destination;
+					const target =
+						destination === 'day'
+							? currentDays.find((day) => String(day.id) === String(body.target_day))
+							: null;
+					const targetIndex =
+						target?.index != null
+							? target.index > (removed.index ?? 0)
+								? target.index - 1
+								: target.index
+							: null;
+					const nextDays = currentDays.filter((day) => String(day.id) !== String(removed.id));
+					const dayByIndex = new Map(nextDays.map((day, index) => [index + 1, day]));
+					collection.itinerary = (collection.itinerary ?? []).map((item) => {
+						if (String(item.day) === String(removed.id)) {
+							if (target && targetIndex != null) {
+								return {
+									...item,
+									day: target.id,
+									day_index: targetIndex,
+									offline_pending: true
+								};
+							}
+							return {
+								...item,
+								day: null,
+								day_index: null,
+								span_end_index: null,
+								is_global: false,
+								offline_pending: true
+							};
+						}
+						if (item.day_index != null && removed.index != null && item.day_index > removed.index) {
+							const nextIndex = item.day_index - 1;
+							return {
+								...item,
+								day: dayByIndex.get(nextIndex)?.id ?? null,
+								day_index: nextIndex,
+								span_end_index:
+									item.span_end_index != null ? Math.max(nextIndex, item.span_end_index - 1) : null,
+								offline_pending: true
+							};
+						}
+						return item;
+					});
+					collection.itinerary_days = nextDays.map((day, index) => ({
+						...day,
+						index: index + 1,
+						offline_pending: true
+					}));
+					collection.day_count = nextDays.length;
+				}
+			} else if (action === 'shift') {
+				const amount = Number(body.days) || 0;
+				if (collection.start_date) {
+					const start = addDays(collection.start_date, amount);
+					collection.start_date = start;
+					collection.end_date = collection.day_count
+						? addDays(start, collection.day_count - 1)
+						: start;
+					collection.itinerary_days = currentDays.map((day) => ({
+						...day,
+						date: day.index ? addDays(start, day.index - 1) : day.date,
+						offline_pending: true
+					}));
+				}
+			} else if (action === 'duration') {
+				const count = Number(body.day_count);
+				if (Number.isInteger(count) && count > 0) {
+					if (count < currentDays.length && body.destination) {
+						const target =
+							body.destination === 'day'
+								? currentDays.find((day) => String(day.id) === String(body.target_day))
+								: null;
+						const retained = currentDays.slice(0, count);
+						const retainedIds = new Set(retained.map((day) => String(day.id)));
+						collection.itinerary = (collection.itinerary ?? []).map((item) => {
+							const onRemovedDay =
+								(item.day != null && !retainedIds.has(String(item.day))) ||
+								(item.day_index != null && item.day_index > count);
+							if (!onRemovedDay) return item;
+							if (target) {
+								return {
+									...item,
+									day: target.id,
+									day_index: target.index,
+									offline_pending: true
+								};
+							}
+							return {
+								...item,
+								day: null,
+								day_index: null,
+								span_end_index: null,
+								is_global: false,
+								offline_pending: true
+							};
+						});
+						currentDays.splice(count);
+					}
+					while (currentDays.length < count) {
+						const index = currentDays.length + 1;
+						currentDays.push({
+							id: `${localDayId}-${index}`,
+							collection: collection.id,
+							index,
+							date: collection.start_date ? addDays(collection.start_date, index - 1) : null,
+							name: null,
+							description: null,
+							updated_at: new Date().toISOString(),
+							created_at: new Date().toISOString(),
+							offline_pending: true
+						} as CollectionItineraryDay);
+					}
+					collection.itinerary_days = currentDays.slice(0, count).map((day, index) => ({
+						...day,
+						index: index + 1,
+						date: collection.start_date ? addDays(collection.start_date, index) : day.date,
+						offline_pending: true
+					}));
+					collection.day_count = count;
+					if (collection.start_date)
+						collection.end_date = addDays(collection.start_date, count - 1);
+				}
+			}
+			collection = { ...collection };
+			await persistPlannerSnapshot(res.operationId!, res.localId);
+		}
 		return res;
 	}
 
@@ -767,7 +1177,31 @@
 	}
 
 	async function deleteDay(day: CollectionItineraryDay) {
+		const occupied = (collection.itinerary ?? []).filter((item) => {
+			if (String(item.day) === String(day.id)) return true;
+			const start = item.day_index;
+			const end = item.span_end_index ?? start;
+			return (
+				start != null && end != null && day.index != null && start <= day.index && day.index <= end
+			);
+		});
+		if (occupied.length > 0) {
+			destinationChoice = 'ideas';
+			destinationPrompt = { kind: 'delete', day, count: occupied.length };
+			return;
+		}
 		const res = await dayAction('days/delete', { day: day.id }, true);
+		if (res.ok && res.queued) {
+			collection.itinerary_days = (collection.itinerary_days ?? [])
+				.filter((existing) => existing.id !== day.id)
+				.map((existing, index) => ({ ...existing, index: index + 1, offline_pending: true }));
+			collection.itinerary = (collection.itinerary ?? []).filter(
+				(item) => String(item.day) !== String(day.id)
+			);
+			collection = { ...collection };
+			await persistPlannerSnapshot(res.operationId!, res.localId);
+			return;
+		}
 		if (res.ok || res.status === 409) return;
 		if (res.data?.code === 'destination_required') {
 			destinationChoice = 'ideas';
@@ -862,6 +1296,33 @@
 			// Keep a trip time zone the owner chose; a trip without one takes this browser's.
 			if (nextStart) body.timezone = defaultTimezone(collection);
 		}
+		if (durationCount < dayCount) {
+			const removedIndexes = new Set(
+				days
+					.filter((day) => (day.index ?? 0) > durationCount)
+					.map((day) => day.index)
+					.filter((index): index is number => index != null)
+			);
+			const itemCount = (collection.itinerary ?? []).filter((item) => {
+				const start = item.day_index;
+				const end = item.span_end_index ?? start;
+				return (
+					start != null &&
+					end != null &&
+					[...removedIndexes].some((index) => start <= index && index <= end)
+				);
+			}).length;
+			if (itemCount > 0) {
+				destinationChoice = 'ideas';
+				destinationPrompt = {
+					kind: 'duration',
+					body,
+					dayIndexes: [...removedIndexes],
+					keep: durationCount
+				};
+				return;
+			}
+		}
 		const res = await dayAction('duration', body, true);
 		if (res.ok) {
 			editingDuration = false;
@@ -892,10 +1353,16 @@
 				[field]: next
 			}
 		);
-		if (res.ok) {
+		if (res.ok && !res.queued) {
 			collection.itinerary_days = (collection.itinerary_days ?? []).map((existing) =>
 				existing.id === day.id ? res.data : existing
 			);
+		} else if (res.queued) {
+			collection.itinerary_days = (collection.itinerary_days ?? []).map((existing) =>
+				existing.id === day.id ? { ...existing, [field]: next, offline_pending: true } : existing
+			);
+			collection = { ...collection };
+			await persistPlannerSnapshot(res.operationId!, res.localId);
 		}
 	}
 
@@ -979,9 +1446,10 @@
 				`/api/collections/${collection.id}/days/${day.id}/log-visit/`,
 				'POST',
 				date ? { date } : {},
-				true
+				true,
+				offlineOptions('collection-snapshot', 'action', { clientId: false })
 			);
-			if (res.ok) {
+			if (res.ok && !res.queued) {
 				upsertItems(res.data.items);
 				addVisits(res.data.visits);
 				if (res.data.day_activities) collection.day_activities = res.data.day_activities;
@@ -995,6 +1463,30 @@
 						? $t('itinerary.day_logged', { values: { count: res.data.visits.length } })
 						: $t('itinerary.nothing_to_log')
 				);
+			} else if (res.queued) {
+				const dayStops = locationStops(day).filter((item) => !recordedVisitId(collection, item));
+				const visitDate = date ?? day.date ?? today;
+				const visits = dayStops.map((item) => ({
+					id: `${res.operationId}-${item.id}`,
+					location: String(item.object_id),
+					start_date: `${visitDate}T00:00:00Z`,
+					end_date: `${visitDate}T23:59:59Z`,
+					notes: '',
+					timezone: collection.timezone || 'UTC',
+					activities: [],
+					created_at: new Date().toISOString(),
+					updated_at: new Date().toISOString(),
+					offline_pending: true
+				})) as Visit[];
+				upsertItems(
+					dayStops.map((item, index) => ({
+						...item,
+						logged_visit: visits[index]?.id ?? null,
+						offline_pending: true
+					}))
+				);
+				addVisits(visits);
+				await persistPlannerSnapshot(res.operationId!, res.localId);
 			} else if (res.data?.code === 'date_required') {
 				logDayPromptFor = day.id;
 			} else if (res.status !== 409) {

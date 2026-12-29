@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { canOpenProfile } from '#lib/profiles.js';
+	import { onMount } from 'svelte';
 	import { run } from 'svelte/legacy';
 	import { untrack } from 'svelte';
 	import type { Component } from 'svelte';
@@ -34,7 +35,14 @@
 	import CheckboxMarkedOutline from '~icons/mdi/checkbox-marked-outline';
 	import LinkItemsModal from '#lib/components/collections/LinkItemsModal.svelte';
 	import type { LinkScope } from '#lib/components/collections/LinkItemsModal.svelte';
-	import { placementType, showsDayPlanner, type PlanObjectType } from '#lib/collections/plan.js';
+	import {
+		placementType,
+		planEtagForCollection,
+		rememberPlanEtag,
+		showsDayPlanner,
+		planRequest,
+		type PlanObjectType
+	} from '#lib/collections/plan.js';
 	import CollectionRecommendationView from '#lib/components/collections/CollectionRecommendationView.svelte';
 	import CollectionMap from '#lib/components/collections/CollectionMap.svelte';
 	import CollectionStats from '#lib/components/collections/CollectionStats.svelte';
@@ -75,7 +83,12 @@
 	import CollectionModal from '#lib/components/collections/CollectionModal.svelte';
 	import EyeOutline from '~icons/mdi/eye-outline';
 	import { addToast } from '#lib/toasts.js';
-	import { linkLocationToCollection } from '#lib/collection-membership.js';
+	import {
+		listPendingOfflineEntities,
+		savePendingOfflineEntity,
+		type PendingOfflineEntity
+	} from '#lib/offlineCollections.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 	import NoteModal from '#lib/components/NoteModal.svelte';
 	import ChecklistModal from '#lib/components/ChecklistModal.svelte';
 	import LodgingModal from '#lib/components/lodging/LodgingModal.svelte';
@@ -340,7 +353,211 @@
 		notFound = false;
 		collection = collectionData;
 		resetCollectionPageUiState();
+		void applyOfflineCollectionOverlay(collectionData.id);
 	}
+
+	const pendingArrayKey: Record<string, CollectionArrayKey> = {
+		location: 'locations',
+		lodging: 'lodging',
+		transportation: 'transportations',
+		note: 'notes',
+		checklist: 'checklists'
+	};
+
+	function mergePendingEntity(base: Collection, record: PendingOfflineEntity): Collection {
+		if (record.entityType === 'collection-snapshot') {
+			return { ...(record.entity as Collection), offline_pending: true };
+		}
+		if (record.entityType === 'collection') {
+			return { ...base, ...record.entity, offline_pending: true };
+		}
+		if (record.entityType === 'location-membership') {
+			const locationId = String(record.entity.location_id ?? record.entity.location ?? '');
+			const linked = record.entity.linked !== false && !record.deleted;
+			if (!locationId || linked) return base;
+			return {
+				...base,
+				locations: (base.locations ?? []).filter((location) => String(location.id) !== locationId),
+				itinerary: (base.itinerary ?? []).filter((item) => String(item.object_id) !== locationId)
+			} as Collection;
+		}
+		if (record.entityType === 'visit') {
+			const locationId = String(record.entity.location ?? record.entity.object_id ?? '');
+			return {
+				...base,
+				locations: (base.locations ?? []).map((location) => {
+					if (String(location.id) !== locationId) return location;
+					const visits = location.visits ?? [];
+					return {
+						...location,
+						visits: record.deleted
+							? visits.filter((visit) => String(visit.id) !== record.localId)
+							: visits.some((visit) => String(visit.id) === record.localId)
+								? visits.map((visit) =>
+										String(visit.id) === record.localId
+											? { ...visit, ...record.entity, offline_pending: true }
+											: visit
+									)
+								: [...visits, { ...record.entity, id: record.localId, offline_pending: true }]
+					};
+				})
+			} as Collection;
+		}
+		if (record.entityType === 'itinerary') {
+			const items = base.itinerary ?? [];
+			return {
+				...base,
+				itinerary: record.deleted
+					? items.filter((item) => String(item.id) !== record.localId)
+					: items.some((item) => String(item.id) === record.localId)
+						? items.map((item) =>
+								String(item.id) === record.localId
+									? { ...item, ...record.entity, offline_pending: true }
+									: item
+							)
+						: [...items, { ...record.entity, id: record.localId, offline_pending: true }]
+			} as Collection;
+		}
+		if (record.entityType === 'itinerary-day') {
+			const days = base.itinerary_days ?? [];
+			return {
+				...base,
+				itinerary_days: record.deleted
+					? days.filter((day) => String(day.id) !== record.localId)
+					: days.some((day) => String(day.id) === record.localId)
+						? days.map((day) =>
+								String(day.id) === record.localId
+									? { ...day, ...record.entity, offline_pending: true }
+									: day
+							)
+						: [...days, { ...record.entity, id: record.localId, offline_pending: true }]
+			} as Collection;
+		}
+		if (record.entityType === 'activity') {
+			const activity = { ...record.entity, id: record.localId, offline_pending: true } as any;
+			if (record.deleted) {
+				return {
+					...base,
+					day_activities: (base.day_activities ?? []).filter(
+						(item) => String(item.id) !== record.localId
+					),
+					locations: (base.locations ?? []).map((location) => ({
+						...location,
+						visits: (location.visits ?? []).map((visit) => ({
+							...visit,
+							activities: (visit.activities ?? []).filter(
+								(item) => String(item.id) !== record.localId
+							)
+						}))
+					}))
+				};
+			}
+			if (activity.visit) {
+				return {
+					...base,
+					locations: (base.locations ?? []).map((location) => ({
+						...location,
+						visits: (location.visits ?? []).map((visit) =>
+							String(visit.id) === String(activity.visit)
+								? {
+										...visit,
+										activities: (visit.activities ?? []).some(
+											(item) => String(item.id) === record.localId
+										)
+											? (visit.activities ?? []).map((item) =>
+													String(item.id) === record.localId ? { ...item, ...activity } : item
+												)
+											: [...(visit.activities ?? []), activity]
+									}
+								: visit
+						)
+					}))
+				};
+			}
+			return {
+				...base,
+				day_activities: (base.day_activities ?? []).some(
+					(item) => String(item.id) === record.localId
+				)
+					? (base.day_activities ?? []).map((item) =>
+							String(item.id) === record.localId ? { ...item, ...activity } : item
+						)
+					: [...(base.day_activities ?? []), activity]
+			};
+		}
+		if (record.entityType === 'trail') {
+			const trail = { ...record.entity, id: record.localId, offline_pending: true } as any;
+			return {
+				...base,
+				day_trails: record.deleted
+					? (base.day_trails ?? []).filter((item) => String(item.id) !== record.localId)
+					: (base.day_trails ?? []).some((item) => String(item.id) === record.localId)
+						? (base.day_trails ?? []).map((item) =>
+								String(item.id) === record.localId ? { ...item, ...trail } : item
+							)
+						: [...(base.day_trails ?? []), trail]
+			};
+		}
+		const key = pendingArrayKey[record.entityType];
+		if (!key) return base;
+		const records = (base[key] ?? []) as Array<Record<string, any>>;
+		return {
+			...base,
+			[key]: record.deleted
+				? records.filter((item) => String(item.id) !== record.localId)
+				: records.some((item) => String(item.id) === record.localId)
+					? records.map((item) =>
+							String(item.id) === record.localId
+								? { ...item, ...record.entity, offline_pending: true }
+								: item
+						)
+					: [...records, { ...record.entity, id: record.localId, offline_pending: true }]
+		} as Collection;
+	}
+
+	async function applyOfflineCollectionOverlay(collectionId: string) {
+		const accountKey = data.user?.uuid
+			? String(data.user.uuid)
+			: data.user?.pk != null
+				? String(data.user.pk)
+				: null;
+		if (!accountKey) return;
+		const pending = await listPendingOfflineEntities(accountKey, String(collectionId));
+		if (!pending.length || !collection || String(collection.id) !== String(collectionId)) return;
+		const merged = [...pending]
+			.sort((a, b) => a.createdAt - b.createdAt)
+			.reduce((current, record) => mergePendingEntity(current, record), collection);
+		collection = merged;
+	}
+
+	onMount(() => {
+		const handleOfflineSync = async (event: Event) => {
+			const detail = (
+				event as CustomEvent<{
+					accountKey?: string;
+					type?: string;
+					planId?: string | null;
+					planEtag?: string | null;
+				}>
+			).detail;
+			if (detail?.accountKey && String(detail.accountKey) !== String(data.user?.uuid)) return;
+			if (detail?.planId && detail.planEtag) rememberPlanEtag(detail.planId, detail.planEtag);
+			if (!collection) return;
+			if (detail?.type === 'offline-sync-complete' && navigator.onLine) {
+				try {
+					const response = await fetch(`/api/collections/${collection.id}/`);
+					if (response.ok) collection = { ...(await response.json()), offline_pending: false };
+				} catch {
+					// Keep the local overlay until a later online refresh succeeds.
+				}
+				return;
+			}
+			await applyOfflineCollectionOverlay(String(collection.id));
+		};
+		window.addEventListener('adventurelog:offline-collection-sync', handleOfflineSync);
+		return () =>
+			window.removeEventListener('adventurelog:offline-collection-sync', handleOfflineSync);
+	});
 
 	function goToSlide(index: number) {
 		currentSlide = index;
@@ -471,13 +688,22 @@
 		if (!collection) return;
 
 		try {
-			const response = await fetch(`/api/locations/${location.id}/`, {
-				method: 'PATCH',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ collections: [...(location.collections || []), collection.id] })
-			});
+			const collections = [...(location.collections || []), collection.id];
+			const result = await offlineJsonRequest(
+				`/api/locations/${location.id}/`,
+				'PATCH',
+				{ collections },
+				{
+					accountKey: data.user?.uuid,
+					collectionId: collection.id,
+					entityType: 'location',
+					localId: String(location.id),
+					mutation: 'update',
+					pendingData: { ...location, collections }
+				}
+			);
 
-			if (response.ok) {
+			if (result.response.ok) {
 				// Keep modal open so user can link more locations.
 				// Update local collection state so UI reflects the new link immediately.
 				try {
@@ -530,11 +756,30 @@
 		if ((collection.locations ?? []).some((item) => String(item.id) === String(locationId)))
 			return true;
 		const loaded = await fetch(`/api/locations/${locationId}/`);
-		if (!loaded.ok || !(await linkLocationToCollection(locationId, collection.id))) {
+		if (!loaded.ok) {
 			addToast('error', $t('adventures.collection_link_location_error'));
 			return false;
 		}
 		const location = (await loaded.json()) as Location;
+		const collections = [...(location.collections || []), collection.id];
+		const linked = await offlineJsonRequest(
+			`/api/locations/${locationId}/collections/${collection.id}/`,
+			'POST',
+			undefined,
+			{
+				accountKey: data.user?.uuid,
+				collectionId: collection.id,
+				entityType: 'location',
+				localId: String(locationId),
+				mutation: 'action',
+				clientId: false,
+				pendingData: { ...location, collections }
+			}
+		);
+		if (!linked.response.ok) {
+			addToast('error', $t('adventures.collection_link_location_error'));
+			return false;
+		}
 		collection.locations = [...(collection.locations ?? []), location];
 		collection = { ...collection };
 		return true;
@@ -548,25 +793,64 @@
 	) {
 		if (!collection || !dayPlanner) return;
 		if (alreadyPlaced(type, objectId, dayIndex, isGlobal)) return;
-		const response = await fetch(`/api/collections/${collection.id}/itinerary-items/`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				content_type: type,
-				object_id: objectId,
-				day_index: isGlobal ? null : dayIndex,
-				is_global: isGlobal,
-				is_optional: false
-			})
-		});
-		if (!response.ok) {
+		const payload = {
+			content_type: type,
+			object_id: objectId,
+			day_index: isGlobal ? null : dayIndex,
+			is_global: isGlobal,
+			is_optional: false
+		};
+		const result = await planRequest<any>(
+			`/api/collections/${collection.id}/itinerary-items/`,
+			'POST',
+			payload,
+			{
+				accountKey: data.user?.uuid,
+				collectionId: collection.id,
+				entityType: 'collection-snapshot',
+				mutation: 'create',
+				clientId: true,
+				ifMatch: planEtagForCollection(collection.id, collection.updated_at)
+			}
+		);
+		if (!result.ok) {
 			addToast('error', $t('itinerary.save_failed'));
 			return;
 		}
-		const data = await response.json();
-		if (data?.id) {
-			collection.itinerary = [...(collection.itinerary ?? []), data];
+		const item = result.queued
+			? {
+					id: result.localId ?? result.operationId!,
+					collection: collection.id,
+					...payload,
+					content_type: type,
+					object_name: type,
+					order: 0,
+					day: (collection.itinerary_days ?? []).find((day) => day.index === dayIndex)?.id ?? null,
+					date:
+						(collection.itinerary_days ?? []).find((day) => day.index === dayIndex)?.date ?? null,
+					created_at: new Date().toISOString(),
+					updated_at: new Date().toISOString(),
+					start_datetime: null,
+					end_datetime: null,
+					offline_pending: true
+				}
+			: result.data;
+		if (item?.id) {
+			collection.itinerary = [...(collection.itinerary ?? []), item];
 			collection = { ...collection };
+			if (result.queued && data.user?.uuid) {
+				await savePendingOfflineEntity(
+					String(data.user.uuid),
+					result.operationId!,
+					'collection-snapshot',
+					JSON.parse(JSON.stringify(collection)),
+					{
+						collectionId: String(collection.id),
+						localId: result.localId ?? result.operationId,
+						mutation: 'action'
+					}
+				);
+			}
 		}
 	}
 
@@ -963,6 +1247,7 @@
 {#if isCollectionModalOpen && collection && canModifyCollection}
 	<CollectionModal
 		collectionToEdit={collection}
+		accountKey={data.user?.uuid ?? null}
 		on:close={() => (isCollectionModalOpen = false)}
 		on:save={handleCollectionSaved}
 	/>

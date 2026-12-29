@@ -14,7 +14,7 @@ from .spans import clear_object_dates, rewrite_changed_spans, shift_spans, span_
 from .conversion import build_days
 
 
-def insert_day(collection, position=None, name=None, description=None):
+def insert_day(collection, position=None, name=None, description=None, day_id=None):
     """Insert an empty day before ``position`` (1-based); default appends."""
     from adventures.models import CollectionItineraryDay
 
@@ -25,14 +25,17 @@ def insert_day(collection, position=None, name=None, description=None):
                 raise DayPlanError('This trip is not planned by days yet.', code='not_day_based')
             if position not in (None, 1):
                 raise DayPlanError('Position is outside the trip.')
-            CollectionItineraryDay.objects.create(
-                collection=collection,
-                index=1,
-                name=name or None,
-                description=description or None,
-            )
+            create_kwargs = {
+                'collection': collection,
+                'index': 1,
+                'name': name or None,
+                'description': description or None,
+            }
+            if day_id is not None:
+                create_kwargs['id'] = day_id
+            new_day = CollectionItineraryDay.objects.create(**create_kwargs)
             sync_projection(collection)
-            return collection
+            return new_day
         days = indexed_days(collection)
         count = len(days)
         position = count + 1 if position is None else int(position)
@@ -51,12 +54,15 @@ def insert_day(collection, position=None, name=None, description=None):
             elif position <= start:
                 item.span_end_index = end + 1
 
-        new_day = CollectionItineraryDay.objects.create(
-            collection=collection,
-            index=TEMP_ORDER_OFFSET * 2,
-            name=name or None,
-            description=description or None,
-        )
+        create_kwargs = {
+            'collection': collection,
+            'index': TEMP_ORDER_OFFSET * 2,
+            'name': name or None,
+            'description': description or None,
+        }
+        if day_id is not None:
+            create_kwargs['id'] = day_id
+        new_day = CollectionItineraryDay.objects.create(**create_kwargs)
         days.insert(position - 1, new_day)
         renumber(days)
         for item in spans:
@@ -66,31 +72,73 @@ def insert_day(collection, position=None, name=None, description=None):
         rewrite_changed_spans(collection, before)
         return new_day
 
-def duplicate_day(collection, day_id):
-    """Insert a copy of a day after it, with its location, note, and checklist stops."""
+def duplicate_day(collection, day_id, new_day_id=None, item_ids=None):
+    """Insert a copy of a day, optionally using client ids for copied placements."""
     from adventures.models import CollectionItineraryItem
 
     with transaction.atomic():
         collection = lock(collection)
         require_day_based(collection)
         source = get_day(collection, day_id)
-        new_day = insert_day(collection, source.index + 1, source.name, source.description)
-        source_items = CollectionItineraryItem.objects.filter(collection=collection, day=source).select_related('content_type').order_by('order')
+        source_items = list(
+            CollectionItineraryItem.objects.filter(collection=collection, day=source)
+            .select_related('content_type').order_by('order')
+        )
+        requested_item_ids = {}
+        for entry in item_ids or []:
+            try:
+                source_id = str(entry['source_id'])
+                target_id = str(entry['id'])
+            except (KeyError, TypeError):
+                raise DayPlanError('Each duplicated item needs source_id and id.', code='invalid')
+            if source_id in requested_item_ids:
+                raise DayPlanError('Each source placement may be mapped only once.', code='invalid')
+            requested_item_ids[source_id] = target_id
+
+        source_by_id = {str(item.pk): item for item in source_items}
+        unknown_source_ids = set(requested_item_ids) - set(source_by_id)
+        if unknown_source_ids:
+            raise DayPlanError('Every source_id must belong to the day being duplicated.', code='invalid')
+        span_source_ids = {
+            str(item.pk) for item in source_items if item_kind(item) in SPAN_TYPES
+        }
+        if span_source_ids.intersection(requested_item_ids):
+            raise DayPlanError('Only placements copied onto the new day may receive a client id.', code='invalid')
+
+        target_ids = list(requested_item_ids.values())
+        if len(target_ids) != len(set(target_ids)):
+            raise DayPlanError('Each duplicated placement needs a unique id.', code='invalid')
+        if target_ids:
+            already_used = CollectionItineraryItem.objects.filter(pk__in=target_ids).values_list(
+                'pk', 'collection_id'
+            )
+            for target_id, owner_collection_id in already_used:
+                if owner_collection_id != collection.pk:
+                    raise DayPlanError('A duplicated placement id is used in another collection.', code='conflict')
+                raise DayPlanError('A duplicated placement id is already in use.', code='conflict')
+
+        new_day = insert_day(collection, source.index + 1, source.name, source.description, day_id=new_day_id)
         order = 0
         for item in source_items:
             if item_kind(item) in SPAN_TYPES:
                 continue
+            create_kwargs = {
+                'collection': collection,
+                'content_type': item.content_type,
+                'object_id': item.object_id,
+                'day': new_day,
+                'date': new_day.date,
+                'order': order,
+                'is_optional': item.is_optional,
+                'start_time': item.start_time,
+                'end_time': item.end_time,
+                'timezone': item.timezone,
+            }
+            target_id = requested_item_ids.get(str(item.pk))
+            if target_id is not None:
+                create_kwargs['id'] = target_id
             CollectionItineraryItem.objects.create(
-                collection=collection,
-                content_type=item.content_type,
-                object_id=item.object_id,
-                day=new_day,
-                date=new_day.date,
-                order=order,
-                is_optional=item.is_optional,
-                start_time=item.start_time,
-                end_time=item.end_time,
-                timezone=item.timezone,
+                **create_kwargs,
             )
             order += 1
         return new_day

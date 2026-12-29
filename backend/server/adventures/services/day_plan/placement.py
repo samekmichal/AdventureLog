@@ -13,7 +13,8 @@ from .spans import clear_object_dates, span_bounds, validate_span, write_object_
 
 
 def place_object(collection, content_type, object_id, *, day=None, is_global=False, order=None,
-                 span_end_index=None, is_optional=False, start_time=None, end_time=None, timezone_name=None):
+                 span_end_index=None, is_optional=False, start_time=None, end_time=None, timezone_name=None,
+                 item_id=None):
     """
     Place an object on a day, in Ideas, or trip-wide.
 
@@ -81,20 +82,23 @@ def place_object(collection, content_type, object_id, *, day=None, is_global=Fal
             return existing, False
 
         target_order = next_order(collection, day=day, is_global=is_global)
-        item = CollectionItineraryItem.objects.create(
-            collection=collection,
-            content_type=content_type,
-            object_id=object_id,
-            day=day,
-            date=day.date if day else None,
-            is_global=is_global,
-            order=target_order,
-            span_end_index=span_end_index,
-            is_optional=bool(is_optional),
-            start_time=start_time,
-            end_time=end_time,
-            timezone=timezone_name or None,
-        )
+        create_kwargs = {
+            'collection': collection,
+            'content_type': content_type,
+            'object_id': object_id,
+            'day': day,
+            'date': day.date if day else None,
+            'is_global': is_global,
+            'order': target_order,
+            'span_end_index': span_end_index,
+            'is_optional': bool(is_optional),
+            'start_time': start_time,
+            'end_time': end_time,
+            'timezone': timezone_name or None,
+        }
+        if item_id is not None:
+            create_kwargs['id'] = item_id
+        item = CollectionItineraryItem.objects.create(**create_kwargs)
         if order is not None:
             reorder_bucket(collection, item, int(order))
         if day is not None:

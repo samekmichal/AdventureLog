@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { apiErrorMessage } from '#lib/api/index.js';
-	import { run } from 'svelte/legacy';
 
 	import { enhance } from '$app/forms';
 	import { jobErrorMessage, waitForJob } from '#lib/jobs.js';
-	import { goto } from '$app/navigation';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import CollectionCard from '#lib/components/cards/CollectionCard.svelte';
 	import CollectionModal from '#lib/components/collections/CollectionModal.svelte';
@@ -23,6 +23,7 @@
 	import { addToast } from '#lib/toasts.js';
 	import DeleteWarning from '#lib/components/DeleteWarning.svelte';
 	import { dateFormatFromUser, formatDisplayDate } from '#lib/dateFormat.js';
+	import { listPendingCollections, mergePendingCollections } from '#lib/offlineCollections.js';
 
 	interface Props {
 		data: any;
@@ -64,6 +65,57 @@
 		invites = data.props.invites || [];
 	});
 
+	let pendingLoadToken = 0;
+	async function mergeOfflineCollections() {
+		const accountKey = data.user?.uuid;
+		if (!accountKey) return;
+		const token = ++pendingLoadToken;
+		const pending = await listPendingCollections(accountKey);
+		if (token !== pendingLoadToken) return;
+		const serverCollections = [
+			...(data.props.adventures || []),
+			...(data.props.archivedCollections || [])
+		];
+		const merged = mergePendingCollections(serverCollections, pending);
+		collections = merged.filter((item) => !item.is_archived);
+		archivedCollections = merged.filter((item) => Boolean(item.is_archived));
+		const serverIds = new Set(serverCollections.map((item) => String(item.id)));
+		const countDelta = pending.reduce((delta, record) => {
+			if (record.error) return delta;
+			if (record.mutation === 'create' && !record.deleted && !serverIds.has(record.localId)) {
+				return delta + 1;
+			}
+			if (
+				record.mutation === 'delete' &&
+				record.deleted &&
+				serverIds.has(record.localId) &&
+				!record.collection.is_archived
+			) {
+				return delta - 1;
+			}
+			return delta;
+		}, 0);
+		count = Math.max(0, Number(data.props.count ?? 0) + countDelta);
+	}
+
+	$effect(() => {
+		data.props.adventures;
+		data.props.archivedCollections;
+		data.user?.uuid;
+		void mergeOfflineCollections();
+	});
+
+	onMount(() => {
+		const onSync = async (event: Event) => {
+			const detail = (event as CustomEvent<{ accountKey?: string; type?: string }>).detail;
+			if (detail.accountKey !== data.user?.uuid) return;
+			if (detail.type === 'offline-sync-complete' && navigator.onLine) await invalidateAll();
+			else await mergeOfflineCollections();
+		};
+		window.addEventListener('adventurelog:offline-collection-sync', onSync);
+		return () => window.removeEventListener('adventurelog:offline-collection-sync', onSync);
+	});
+
 	let sidebarOpen = $state(false);
 	let collectionToEdit: Collection | SlimCollection | null = $state(null);
 
@@ -88,13 +140,6 @@
 						? invites.length
 						: 0
 	);
-
-	// Optionally, keep count in sync with collections only for owned view
-	run(() => {
-		if (activeView === 'owned' && count !== collections.length) {
-			count = collections.length;
-		}
-	});
 
 	async function goToPage(pageNum: number) {
 		const url = new URL(page.url.href);
@@ -167,11 +212,13 @@
 
 	function deleteCollection(event: CustomEvent<string>) {
 		const collectionId = event.detail;
+		const wasOwned = collections.some((collection) => collection.id === collectionId);
 		collections = collections.filter((collection) => collection.id !== collectionId);
 		sharedCollections = sharedCollections.filter((collection) => collection.id !== collectionId);
 		archivedCollections = archivedCollections.filter(
 			(collection) => collection.id !== collectionId
 		);
+		if (wasOwned) count = Math.max(0, count - 1);
 	}
 
 	function archiveCollection(event: CustomEvent<string>) {
@@ -185,6 +232,7 @@
 			collections = collections.filter((collection) => collection.id !== collectionId);
 			// Add to archived collections
 			archivedCollections = [...archivedCollections, { ...collectionToArchive, is_archived: true }];
+			count = Math.max(0, count - 1);
 		}
 	}
 
@@ -202,11 +250,13 @@
 			);
 			// Add to owned collections
 			collections = [...collections, { ...collectionToUnarchive, is_archived: false }];
+			count += 1;
 		}
 	}
 
 	function saveOrCreate(event: CustomEvent<SlimCollection>) {
-		if (collections.find((collection) => collection.id === event.detail.id)) {
+		const existing = collections.find((collection) => collection.id === event.detail.id);
+		if (existing) {
 			collections = collections.map((collection) => {
 				if (collection.id === event.detail.id) {
 					return event.detail;
@@ -215,12 +265,16 @@
 			});
 		} else {
 			collections = [event.detail, ...collections];
+			if (!event.detail.is_archived) count += 1;
 		}
 		isShowingCollectionModal = false;
 	}
 
 	function duplicateCollectionInList(event: CustomEvent<SlimCollection | Collection>) {
 		const duplicatedCollection = event.detail as SlimCollection;
+		const alreadyListed = collections.some(
+			(collection) => collection.id === duplicatedCollection.id
+		);
 
 		collections = [
 			duplicatedCollection,
@@ -230,6 +284,7 @@
 		archivedCollections = archivedCollections.filter(
 			(collection) => collection.id !== duplicatedCollection.id
 		);
+		if (!alreadyListed && !duplicatedCollection.is_archived) count += 1;
 
 		activeView = 'owned';
 	}
@@ -348,6 +403,7 @@
 {#if isShowingCollectionModal}
 	<CollectionModal
 		{collectionToEdit}
+		accountKey={data.user?.uuid ?? null}
 		on:close={() => (isShowingCollectionModal = false)}
 		on:saveEdit
 		on:save={saveOrCreate}

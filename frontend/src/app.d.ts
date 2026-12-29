@@ -41,6 +41,8 @@ declare global {
 			/** Navbar badges, read from /api/account/ with the rest of the session. */
 			pendingInviteCount?: number;
 			unreadCommentCount?: number;
+			/** The account endpoint was temporarily unreachable during SSR. */
+			backendUnavailable: boolean;
 			locale: string;
 		}
 		// interface PageData {}

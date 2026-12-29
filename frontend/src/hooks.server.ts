@@ -25,30 +25,48 @@ export const authHook: Handle = async ({ event, resolve }) => {
 	event.locals.cloudMode = false;
 	event.locals.pendingInviteCount = 0;
 	event.locals.unreadCommentCount = 0;
+	event.locals.backendUnavailable = false;
+	const resolveWithSessionState = async (stampState = true) => {
+		const response = await resolve(event);
+		if (!stampState) return response;
+		if (event.locals.user?.uuid) {
+			response.headers.set('X-AdventureLog-Session-State', 'authenticated');
+			response.headers.set('X-AdventureLog-Authenticated-Account', String(event.locals.user.uuid));
+		} else {
+			response.headers.set(
+				'X-AdventureLog-Session-State',
+				event.locals.backendUnavailable ? 'unavailable' : 'anonymous'
+			);
+		}
+		if (event.locals.backendUnavailable) {
+			response.headers.set('X-AdventureLog-Backend-Unavailable', '1');
+		}
+		return response;
+	};
 
 	try {
 		if (event.url.pathname.startsWith('/immich/')) {
-			return await resolve(event);
+			return await resolveWithSessionState(false);
 		}
 
 		// The /api routes only proxy to Django, which authenticates the session
 		// itself. Looking the user up here would add a backend round-trip to every call.
 		if (isBackendProxyPath(event.url.pathname)) {
 			event.locals.user = null;
-			return await resolve(event);
+			return await resolveWithSessionState(false);
 		}
 
 		// An embed is shown to anyone, whoever is signed in here: it never reads the session.
 		if (isEmbedPath(event.url.pathname)) {
 			event.locals.user = null;
-			return await resolve(event);
+			return await resolveWithSessionState(false);
 		}
 
 		const sessionid = event.cookies.get('sessionid');
 
 		if (!sessionid) {
 			event.locals.user = null;
-			return await resolve(event);
+			return await resolveWithSessionState();
 		}
 
 		const serverEndpoint = getServerEndpoint();
@@ -61,16 +79,38 @@ export const authHook: Handle = async ({ event, resolve }) => {
 		if (!userFetch.ok) {
 			if (userFetch.status === 429 || userFetch.status >= 500) {
 				event.locals.user = null;
-				return await resolve(event);
+				event.locals.backendUnavailable = true;
+				return await resolveWithSessionState();
 			}
 
 			event.locals.user = null;
 			clearSessionCookie(event);
-			return await resolve(event);
+			return await resolveWithSessionState();
 		}
 
 		const payload = await userFetch.json();
 		event.locals.user = payload.user || null;
+		const requestedAccount = event.request.headers.get('X-AdventureLog-Account-Key')?.trim();
+		if (requestedAccount && event.locals.user) {
+			const acceptedAccounts = [event.locals.user.uuid, event.locals.user.pk]
+				.filter((value) => value !== undefined && value !== null)
+				.map(String);
+			if (!acceptedAccounts.includes(requestedAccount)) {
+				return new Response(
+					JSON.stringify({
+						detail: 'The requested offline account does not match the authenticated session.'
+					}),
+					{
+						status: 409,
+						headers: {
+							'Content-Type': 'application/json',
+							'X-AdventureLog-Session-State': 'authenticated',
+							'X-AdventureLog-Authenticated-Account': String(event.locals.user.uuid)
+						}
+					}
+				);
+			}
+		}
 		event.locals.subscription = payload.subscription || null;
 		event.locals.hasAccess = payload.has_access ?? true;
 		event.locals.cloudMode = payload.cloud_mode ?? false;
@@ -80,13 +120,14 @@ export const authHook: Handle = async ({ event, resolve }) => {
 	} catch (error) {
 		console.error('Error in authHook:', error);
 		event.locals.user = null;
+		event.locals.backendUnavailable = true;
 		event.locals.subscription = null;
 		event.locals.hasAccess = true;
 		event.locals.cloudMode = false;
 		// Preserve session on transient network errors — do not force logout.
 	}
 
-	return await resolve(event);
+	return await resolveWithSessionState();
 };
 
 /** Let other websites frame the embed pages, and nothing else. */

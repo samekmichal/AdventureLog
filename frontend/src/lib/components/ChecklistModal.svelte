@@ -19,6 +19,7 @@
 	import DeleteIcon from '~icons/mdi/delete-outline';
 	import EyeIcon from '~icons/mdi/eye-outline';
 	import EyeOffIcon from '~icons/mdi/eye-off-outline';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	interface Props {
 		checklist?: Checklist | null;
@@ -153,37 +154,39 @@
 		});
 
 		if (checklist && checklist.id) {
-			const res = await fetch(`/api/checklists/${checklist.id}`, {
-				method: 'PATCH',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body
+			const payload = JSON.parse(body) as Record<string, any>;
+			const result = await offlineJsonRequest(`/api/checklists/${checklist.id}`, 'PATCH', payload, {
+				accountKey: user?.uuid,
+				collectionId: collection.id,
+				entityType: 'checklist',
+				localId: String(checklist.id),
+				mutation: 'update',
+				pendingData: { ...checklist, ...payload, id: checklist.id }
 			});
-			if (res.ok) {
-				let data = await res.json();
-				if (data) {
-					dispatch('save', data);
-				}
+			if (result.response.ok) {
+				const data = result.queued
+					? { ...checklist, ...payload, id: checklist.id, offline_pending: true }
+					: result.data;
+				if (data) dispatch('save', data);
 			} else {
 				console.error('Failed to save checklist');
 			}
 		} else {
-			const res = await fetch(`/api/checklists/`, {
-				method: 'POST',
-				headers: {
-					'Content-Type': 'application/json'
-				},
-				body
+			const payload = JSON.parse(body) as Record<string, any>;
+			const result = await offlineJsonRequest(`/api/checklists/`, 'POST', payload, {
+				accountKey: user?.uuid,
+				collectionId: collection.id,
+				entityType: 'checklist',
+				mutation: 'create',
+				pendingData: payload
 			});
-			if (res.ok) {
-				let data = await res.json();
-				if (data) {
-					dispatch('create', data);
-				}
+			if (result.response.ok) {
+				const data = result.queued
+					? { ...payload, id: result.localId, offline_pending: true }
+					: result.data;
+				if (data) dispatch('create', data);
 			} else {
-				let data = await res.json();
-				console.error('Failed to save checklist', data);
+				console.error('Failed to save checklist', result.data);
 			}
 		}
 	}

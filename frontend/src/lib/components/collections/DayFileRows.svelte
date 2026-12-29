@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from 'svelte-i18n';
+	import { page } from '$app/state';
 	import type {
 		Activity,
 		Collection,
@@ -9,7 +10,8 @@
 		Visit
 	} from '#lib/types.js';
 	import { addToast } from '#lib/toasts.js';
-	import { errorMessage } from '#lib/collections/plan.js';
+	import { capturePlanEtag, errorMessage, planEtagForCollection } from '#lib/collections/plan.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 	import Hiking from '~icons/mdi/hiking';
 	import MapMarkerPath from '~icons/mdi/map-marker-path';
 	import CheckCircle from '~icons/mdi/check-circle';
@@ -86,30 +88,60 @@
 		);
 	}
 
-	async function remove(url: string, apply: () => void) {
-		const res = await fetch(url, { method: 'DELETE' });
-		if (res.ok) apply();
+	async function remove(
+		url: string,
+		apply: () => void,
+		entityType: 'trail' | 'activity',
+		localId: string,
+		entity: Record<string, any>
+	) {
+		const result = await offlineJsonRequest(url, 'DELETE', undefined, {
+			accountKey: page.data?.user?.uuid,
+			collectionId: collection.id,
+			entityType,
+			localId,
+			mutation: 'delete',
+			pendingData: entity,
+			deleted: true
+		});
+		if (result.response.ok) apply();
 		else addToast('error', $t('itinerary.save_failed'));
 	}
 
 	function removeTrail(trail: Trail) {
-		void remove(`/api/trails/${trail.id}/`, () => {
-			collection.day_trails = (collection.day_trails ?? []).filter(
-				(existing) => existing.id !== trail.id
-			);
-		});
+		void remove(
+			`/api/trails/${trail.id}/`,
+			() => {
+				collection.day_trails = (collection.day_trails ?? []).filter(
+					(existing) => existing.id !== trail.id
+				);
+			},
+			'trail',
+			String(trail.id),
+			trail
+		);
 	}
 
 	function removeActivity(activity: Activity) {
-		void remove(`/api/activities/${activity.id}/`, () => {
-			collection.day_activities = (collection.day_activities ?? []).filter(
-				(existing) => existing.id !== activity.id
-			);
-		});
+		void remove(
+			`/api/activities/${activity.id}/`,
+			() => {
+				collection.day_activities = (collection.day_activities ?? []).filter(
+					(existing) => existing.id !== activity.id
+				);
+			},
+			'activity',
+			String(activity.id),
+			activity
+		);
 	}
 
 	function removePhoto(id: string) {
-		void remove(`/api/images/${id}/`, () => {
+		void fetch(`/api/images/${id}/`, { method: 'DELETE' }).then((res) => {
+			if (!res.ok) {
+				addToast('error', $t('itinerary.save_failed'));
+				return;
+			}
 			collection.day_images = (collection.day_images ?? []).filter((image) => image.id !== id);
 		});
 	}
@@ -117,21 +149,34 @@
 	async function logActivity(activity: Activity, placement?: string, date?: string) {
 		logging = activity.id;
 		try {
-			const res = await fetch(`/api/activities/${activity.id}/log-visit/`, {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					...(placement ? { placement } : {}),
-					...(date ? { date } : {})
-				})
-			});
-			const data = await res.json().catch(() => null);
-			if (res.ok) {
-				replaceActivity(data.activity);
+			const payload = {
+				...(placement ? { placement } : {}),
+				...(date ? { date } : {})
+			};
+			const result = await offlineJsonRequest(
+				`/api/activities/${activity.id}/log-visit/`,
+				'POST',
+				payload,
+				{
+					accountKey: page.data?.user?.uuid,
+					collectionId: collection.id,
+					ifMatch: planEtagForCollection(String(collection.id), collection.updated_at),
+					planWrite: true,
+					entityType: 'activity',
+					localId: String(activity.id),
+					mutation: 'action',
+					clientId: false,
+					pendingData: { ...activity, offline_pending: true }
+				}
+			);
+			capturePlanEtag(`/api/collections/${collection.id}/`, result.response, collection.id);
+			const data = result.data as any;
+			if (result.response.ok) {
+				replaceActivity(result.queued ? { ...activity, offline_pending: true } : data.activity);
 				stopFor = null;
 				dateFor = null;
-				onLogged?.({ item: data.item, visit: data.visit });
-				if (data.created) addToast('success', $t('itinerary.activity_copied'));
+				onLogged?.(result.queued ? {} : { item: data.item, visit: data.visit });
+				if (result.queued || data.created) addToast('success', $t('itinerary.activity_copied'));
 				return;
 			}
 			if (data?.code === 'stop_required') {

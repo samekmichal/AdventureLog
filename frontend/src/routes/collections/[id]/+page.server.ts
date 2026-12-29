@@ -1,4 +1,4 @@
-import { redirect } from '@sveltejs/kit';
+import { error, redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 const PUBLIC_SERVER_URL = process.env['PUBLIC_SERVER_URL'];
 import type { Location, Collection } from '#lib/types.js';
@@ -26,20 +26,35 @@ export const load = (async (event) => {
 
 	let sessionid = event.cookies.get('sessionid');
 	const guestToken = event.cookies.get(GUEST_COOKIE);
+	if (event.locals.backendUnavailable && !guestToken) {
+		throw error(503, 'The backend is temporarily unavailable.');
+	}
 	const query = new URLSearchParams();
 	const secret = event.url.searchParams.get('s');
 	if (secret) query.set('s', secret);
 	// The owner's preview of what people with the link see.
 	if (event.url.searchParams.get('preview') === 'story') query.set('as', 'story');
 	const search = query.toString() ? `?${query.toString()}` : '';
-	let request = await fetch(`${endpoint}/api/collections/${id.id}/${search}`, {
-		headers: {
-			Cookie: `sessionid=${sessionid}`,
-			...(guestToken ? { 'X-Guest-Token': guestToken } : {})
-		}
-	});
+	let request: Response;
+	try {
+		request = await fetch(`${endpoint}/api/collections/${id.id}/${search}`, {
+			headers: {
+				Cookie: `sessionid=${sessionid}`,
+				...(guestToken ? { 'X-Guest-Token': guestToken } : {})
+			}
+		});
+	} catch (cause) {
+		console.error('Failed to fetch adventure ' + id.id, cause);
+		event.locals.backendUnavailable = true;
+		throw error(503, 'The backend is temporarily unavailable.');
+	}
 	if (!request.ok) {
 		console.error('Failed to fetch adventure ' + id.id);
+		if (request.status >= 500) {
+			event.locals.backendUnavailable = true;
+			throw error(503, 'The backend is temporarily unavailable.');
+		}
+		if (request.status === 401) throw error(401, 'Not authenticated.');
 		return {
 			props: {
 				adventure: null

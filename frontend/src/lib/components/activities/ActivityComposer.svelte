@@ -5,6 +5,7 @@
 	import { SPORT_TYPE_CHOICES } from '#lib';
 	import { localTimeZone } from '#lib/dateUtils.js';
 	import { addToast } from '#lib/toasts.js';
+	import { offlineMultipartRequest } from '#lib/offlineMutations.js';
 	import type { Activity, ActivityAnalysis, StravaActivity, Trail } from '#lib/types.js';
 	import ActivityForm from './ActivityForm.svelte';
 	import ActivityImportList from './ActivityImportList.svelte';
@@ -31,6 +32,7 @@
 		visitId?: string | null;
 		dayId?: string | null;
 		collectionId?: string | null;
+		accountKey?: string | null;
 		/** Edit this saved activity instead of adding one. */
 		activity?: Activity | null;
 		/** The visit or day, used to find Strava and Endurain activities from around then. */
@@ -49,6 +51,7 @@
 		visitId = null,
 		dayId = null,
 		collectionId = null,
+		accountKey = null,
 		activity = null,
 		dateStart = null,
 		dateEnd = null,
@@ -84,6 +87,7 @@
 	let reading = $state(false);
 	let importingId = $state<string | null>(null);
 	let saving = $state(false);
+	const MAX_OFFLINE_TRACK_BYTES = 25 * 1024 * 1024;
 
 	const previewGeojson = $derived(analysis?.geojson ?? (editing ? activity?.geojson : null));
 	const sportLabel = (key: string) =>
@@ -105,6 +109,20 @@
 			const response = await fetch('/api/activities/analyze/', { method: 'POST', body });
 			const data = await response.json().catch(() => null);
 			if (!response.ok) {
+				const backendUnavailable =
+					typeof navigator !== 'undefined' &&
+					(!navigator.onLine || response.status === 502 || data?.code === 'backend_unreachable');
+				if (backendUnavailable && selected.size <= MAX_OFFLINE_TRACK_BYTES) {
+					file = selected;
+					analysis = null;
+					suggestName();
+					addToast('info', 'Track retained locally; details will be uploaded when online.');
+					return true;
+				}
+				if (backendUnavailable) {
+					addToast('error', 'Track file is larger than the 25 MiB offline limit.');
+					return false;
+				}
 				addToast('error', apiErrorMessage(data, $t('activities.read_failed')));
 				return false;
 			}
@@ -117,6 +135,21 @@
 			return true;
 		} catch (error) {
 			console.error(error);
+			if (
+				typeof navigator !== 'undefined' &&
+				(!navigator.onLine ||
+					(error instanceof TypeError && selected.size <= MAX_OFFLINE_TRACK_BYTES))
+			) {
+				if (selected.size > MAX_OFFLINE_TRACK_BYTES) {
+					addToast('error', 'Track file is larger than the 25 MiB offline limit.');
+					return false;
+				}
+				file = selected;
+				analysis = null;
+				suggestName();
+				addToast('info', 'Track retained locally; details will be uploaded when online.');
+				return true;
+			}
 			addToast('error', $t('activities.read_failed'));
 			return false;
 		} finally {
@@ -169,6 +202,15 @@
 		}
 		saving = true;
 		try {
+			if (
+				file &&
+				file.size > MAX_OFFLINE_TRACK_BYTES &&
+				typeof navigator !== 'undefined' &&
+				!navigator.onLine
+			) {
+				addToast('error', 'Track file is larger than the 25 MiB offline limit.');
+				return;
+			}
 			const body = draftToFormData(draft, {
 				units: measurementSystem,
 				visitId,
@@ -177,20 +219,49 @@
 				file,
 				clearEmpty: editing
 			});
-			const response = await fetch(
+			const result = await offlineMultipartRequest(
 				editing ? `/api/activities/${activity?.id}/` : '/api/activities/',
+				editing ? 'PATCH' : 'POST',
+				body,
 				{
-					method: editing ? 'PATCH' : 'POST',
-					body
+					accountKey,
+					collectionId,
+					entityType: 'activity',
+					localId: editing ? String(activity?.id) : undefined,
+					mutation: editing ? 'update' : 'create',
+					pendingData: {
+						...(activity ?? {}),
+						id: editing ? activity?.id : undefined,
+						name: draft.name.trim(),
+						sport_type: draft.sportType,
+						visit: visitId,
+						day: dayId,
+						collection: collectionId,
+						trail: draft.trailId || null,
+						offline_pending: true
+					}
 				}
 			);
-			const data = await response.json().catch(() => null);
-			if (!response.ok) {
-				addToast('error', apiErrorMessage(data, $t('adventures.activity_upload_error')));
+			if (!result.response.ok) {
+				addToast('error', apiErrorMessage(result.data, $t('adventures.activity_upload_error')));
 				return;
 			}
 			addToast('success', $t('adventures.activity_upload_success'));
-			onSaved(data as Activity);
+			const saved = result.queued
+				? ({
+						...(activity ?? {}),
+						id: result.localId,
+						name: draft.name.trim(),
+						sport_type: draft.sportType,
+						visit: visitId,
+						day: dayId,
+						collection: collectionId,
+						trail: draft.trailId || null,
+						gpx_file: file?.name ?? null,
+						offline_pending: true
+					} as unknown as Activity)
+				: (result.data as Activity);
+			onSaved(saved);
 		} catch (error) {
 			console.error(error);
 			addToast('error', $t('adventures.activity_upload_error'));

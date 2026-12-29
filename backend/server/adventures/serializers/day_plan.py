@@ -49,6 +49,10 @@ class _PlacementFields(serializers.Serializer):
 
 
 class ItineraryItemCreateSerializer(_PlacementFields):
+    id = serializers.UUIDField(
+        required=False,
+        help_text='Optional client-generated placement id; retries with the same id are idempotent.',
+    )
     content_type = serializers.ChoiceField(
         choices=ITEM_CONTENT_TYPES, help_text='The kind of record to place. A `visit` places its location.'
     )
@@ -118,9 +122,26 @@ class LogDayResultSerializer(serializers.Serializer):
 
 
 class DayInsertSerializer(serializers.Serializer):
+    id = serializers.UUIDField(
+        required=False,
+        help_text='Optional client-generated day id; retries with the same id are idempotent.',
+    )
     position = serializers.IntegerField(required=False, allow_null=True, min_value=1, help_text='Becomes this day. Default: last.')
     name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class DayDuplicateItemSerializer(serializers.Serializer):
+    source_id = serializers.UUIDField(help_text='The source placement on the day being duplicated.')
+    id = serializers.UUIDField(help_text='The client-generated id for the copied placement.')
+
+
+class DayDuplicateSerializer(serializers.Serializer):
+    id = serializers.UUIDField(
+        required=False,
+        help_text='Optional client-generated day id; retries with the same id are idempotent.',
+    )
+    items = DayDuplicateItemSerializer(many=True, required=False)
 
 
 class DayMoveSerializer(serializers.Serializer):

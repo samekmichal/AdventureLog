@@ -21,6 +21,7 @@
 	import CardActionsMenu from './parts/CardActionsMenu.svelte';
 	import NoteTextOutline from '~icons/mdi/note-text-outline';
 	import { dateFormatFromUser, formatDisplayDate } from '#lib/dateFormat.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
 
 	interface Props {
 		note: Note;
@@ -54,10 +55,16 @@
 	}
 
 	async function deleteNote() {
-		const res = await fetch(`/api/notes/${note.id}`, {
-			method: 'DELETE'
+		const result = await offlineJsonRequest(`/api/notes/${note.id}`, 'DELETE', undefined, {
+			accountKey: user?.uuid,
+			collectionId: collection?.id,
+			entityType: 'note',
+			localId: String(note.id),
+			mutation: 'delete',
+			pendingData: note,
+			deleted: true
 		});
-		if (res.ok) {
+		if (result.response.ok) {
 			addToast('success', $t('notes.note_deleted'));
 			isWarningModalOpen = false;
 			dispatch('delete', note.id);
@@ -72,13 +79,21 @@
 
 	async function removeFromItinerary() {
 		let itineraryItemId = itineraryItem?.id;
-		let res = await fetch(
+		const result = await offlineJsonRequest(
 			`/api/collections/${itineraryItem?.collection}/itinerary-items/${itineraryItemId}/`,
+			'DELETE',
+			undefined,
 			{
-				method: 'DELETE'
+				accountKey: user?.uuid,
+				collectionId: itineraryItem?.collection,
+				entityType: 'itinerary',
+				localId: itineraryItemId,
+				mutation: 'delete',
+				pendingData: itineraryItem ?? {},
+				deleted: true
 			}
 		);
-		if (res.ok) {
+		if (result.response.ok) {
 			addToast('info', $t('itinerary.item_remove_success'));
 			dispatch('removeFromItinerary', itineraryItem);
 		} else {

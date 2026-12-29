@@ -86,5 +86,5 @@ class Command(BaseCommand):
         if not dry_run:
             for name, value in new.items():
                 setattr(activity, name, value)
-            activity.save(update_fields=list(FIELDS))
+            activity.save(update_fields=[*FIELDS, 'updated_at'])
         return True

@@ -1,3 +1,6 @@
+import { offlineJsonRequest, type OfflineMutationOptions } from '#lib/offlineMutations.js';
+import { capturePlanEtag } from '#lib/collections/plan.js';
+
 export type CollectionMembership = {
 	id: string;
 	name: string;
@@ -12,6 +15,15 @@ export type CollectionMembership = {
 	placements: { day_index: number | null; is_global: boolean }[];
 };
 
+export type CollectionMembershipMutation = {
+	ok: boolean;
+	queued: boolean;
+	removedPlacements: number;
+	operationId: string;
+	localId: string | null;
+	etag: string | null;
+};
+
 export async function fetchMembership(
 	locationId: string,
 	query = ''
@@ -24,25 +36,76 @@ export async function fetchMembership(
 
 export async function linkLocationToCollection(
 	locationId: string,
-	collectionId: string
-): Promise<boolean> {
-	const res = await fetch(`/api/locations/${locationId}/collections/${collectionId}/`, {
-		method: 'POST'
-	});
-	return res.ok;
+	collectionId: string,
+	options: OfflineMutationOptions = {}
+): Promise<CollectionMembershipMutation> {
+	const result = await offlineJsonRequest(
+		`/api/locations/${locationId}/collections/${collectionId}/`,
+		'POST',
+		undefined,
+		{
+			...options,
+			collectionId: options.collectionId ?? collectionId,
+			entityType: options.entityType ?? 'location-membership',
+			mutation: options.mutation ?? 'action',
+			clientId: false,
+			localId: options.localId ?? `${locationId}:${collectionId}`,
+			pendingData: options.pendingData ?? {
+				location_id: locationId,
+				collection_id: collectionId,
+				linked: true
+			}
+		}
+	);
+	return {
+		ok: result.response.ok,
+		queued: result.queued,
+		removedPlacements: 0,
+		operationId: result.operationId,
+		localId: result.localId,
+		etag: capturePlanEtag(
+			`/api/locations/${locationId}/collections/${collectionId}/`,
+			result.response
+		)
+	};
 }
 
-/** Returns the number of plan placements removed, or null on failure. */
+/** Unlink a location and report whether the mutation was accepted or queued. */
 export async function unlinkLocationFromCollection(
 	locationId: string,
-	collectionId: string
-): Promise<number | null> {
-	const res = await fetch(`/api/locations/${locationId}/collections/${collectionId}/`, {
-		method: 'DELETE'
-	});
-	if (!res.ok) return null;
-	const data = await res.json().catch(() => ({}));
-	return data.removed_placements ?? 0;
+	collectionId: string,
+	options: OfflineMutationOptions = {}
+): Promise<CollectionMembershipMutation> {
+	const result = await offlineJsonRequest<Record<string, any>>(
+		`/api/locations/${locationId}/collections/${collectionId}/`,
+		'DELETE',
+		undefined,
+		{
+			...options,
+			collectionId: options.collectionId ?? collectionId,
+			entityType: options.entityType ?? 'location-membership',
+			mutation: options.mutation ?? 'delete',
+			clientId: false,
+			localId: options.localId ?? `${locationId}:${collectionId}`,
+			pendingData: options.pendingData ?? {
+				location_id: locationId,
+				collection_id: collectionId,
+				linked: false
+			},
+			deleted: options.deleted ?? true
+		}
+	);
+	return {
+		ok: result.response.ok,
+		queued: result.queued,
+		removedPlacements: Number(result.data?.removed_placements ?? 0),
+		operationId: result.operationId,
+		localId: result.localId,
+		etag: capturePlanEtag(
+			`/api/locations/${locationId}/collections/${collectionId}/`,
+			result.response
+		)
+	};
 }
 
 /** "Day 2, Day 4" style summary of where a place sits on a plan. */

@@ -126,6 +126,7 @@
 	{#if kind === 'trail'}
 		<TrailComposer
 			dayId={day.id}
+			collectionId={collection.id}
 			{userIsOwner}
 			mode="both"
 			dayChoices={laterDays}
@@ -135,6 +136,8 @@
 	{:else if kind === 'activity'}
 		<ActivityComposer
 			dayId={day.id}
+			collectionId={collection.id}
+			accountKey={user?.uuid}
 			{activity}
 			{importedIds}
 			dateStart={day.date ? `${day.date}T00:00:00` : null}

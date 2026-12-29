@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { t } from 'svelte-i18n';
 	import { addToast } from '#lib/toasts.js';
+	import { offlineJsonRequest } from '#lib/offlineMutations.js';
+	import { page } from '$app/state';
 	import type { Checklist, User } from '#lib/types.js';
 	import { dateFormatFromUser, formatDisplayDate } from '#lib/dateFormat.js';
 	import ClipboardListOutline from '~icons/mdi/clipboard-list-outline';
@@ -59,19 +61,25 @@
 		updatingItemId = itemId;
 		current = { ...current, items };
 		try {
-			const res = await fetch(`/api/checklists/${current.id}`, {
-				method: 'PATCH',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({
-					name: current.name,
-					date: normalizeDate(current.date),
-					items,
-					collection: current.collection,
-					is_public: current.is_public
-				})
+			const payload = {
+				name: current.name,
+				date: normalizeDate(current.date),
+				items,
+				collection: current.collection,
+				is_public: current.is_public
+			};
+			const result = await offlineJsonRequest(`/api/checklists/${current.id}`, 'PATCH', payload, {
+				accountKey: page.data?.user?.uuid,
+				collectionId: current.collection == null ? null : String(current.collection),
+				entityType: 'checklist',
+				localId: String(current.id),
+				mutation: 'update',
+				pendingData: { ...current, ...payload, id: current.id }
 			});
-			if (res.ok) {
-				const data = await res.json();
+			if (result.response.ok) {
+				const data = result.queued
+					? { ...current, ...payload, id: current.id, offline_pending: true }
+					: result.data;
 				if (data) {
 					current = data;
 					onUpdate?.(data);

@@ -478,6 +478,7 @@
 			{/if}
 			{#if steps[2].selected}
 				<LocationMedia
+					collectionId={collection?.id}
 					bind:images={location.images}
 					bind:attachments={location.attachments}
 					bind:trails={location.trails}
